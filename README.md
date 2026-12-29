@@ -61,18 +61,19 @@ NIVARAN stabilizes metabolic baselines (BMI, BMR, TDEE, hydration) and pairs the
 Three ordered SQL migrations define the PostgreSQL schema and Row Level Security (RLS):
 - `001_initial_schema.sql` — core tables, indexes, and RLS policies
 - `002_diagnostic_survey.sql` — diagnostic survey & dynamic timeline columns on `track_progress`
-- `003_audit_fixes.sql` — drops `daily_logs.completed_at` default so mid-day toggles don't auto-complete a day, adds `daily_prescriptions.why_this_works`, removes broad public `SELECT` on `profiles`, and adds `public.is_username_taken(candidate)` RPC
+- `003_complete_schema_upgrade.sql` — consolidated upgrade: drops `daily_logs.completed_at` default/NOT NULL and adds `late_tasks`, adds `daily_prescriptions.why_this_works`, removes broad public `SELECT` on `profiles` and adds `public.is_username_taken(candidate)` RPC, adds `started_date`/`timezone` anchor columns on `track_progress` for midnight calendar lock, and creates the modular `public.user_relics` table with RLS
 
 | Table | Purpose |
 | :--- | :--- |
 | `public.profiles` | User biometrics, `active_track`, `medical_flags`, `medical_notes`, `dietary_preference`, `avatar_url` |
-| `public.track_progress` | Per-track `current_day`, `streak`, `shields`, `severity_score`, `severity_level`, `target_days`, `survey_responses` |
+| `public.track_progress` | Per-track `current_day`, `streak`, `shields`, `severity_score`, `severity_level`, `target_days`, `survey_responses`, `started_date`, `timezone` |
 | `public.daily_prescriptions` | Cached daily plans (`special_mission`, `routine_tasks`, `diet_protocol`, `exercise_protocol`, `mental_protocol`, `why_this_works`) |
-| `public.daily_logs` | Checklist state (`tasks_completed`) and nullable `completed_at` timestamp |
+| `public.daily_logs` | Checklist state (`tasks_completed`), `late_tasks`, and nullable `completed_at` timestamp |
+| `public.user_relics` | Modular per-track unlocked relics (`relic_key`, `stage`: `clay`/`bronze`/`brass`/`gold`, `metadata`, `unlocked_at`) |
 | `public.urge_logs` | Craving intensity (1–10), `trigger_type`, `notes`, and `surfed_successfully` |
 
 **Security:**
-- RLS is enabled on all 5 tables with strict `auth.uid()` ownership policies.
+- RLS is enabled on all 6 tables with strict `auth.uid()` ownership policies.
 - Public username checks use the `SECURITY DEFINER` RPC `public.is_username_taken(candidate TEXT)` returning only a boolean—no biometric or medical fields are exposed.
 
 ---
@@ -138,7 +139,7 @@ Nivaran/
 │   └── migrations/
 │       ├── 001_initial_schema.sql
 │       ├── 002_diagnostic_survey.sql
-│       └── 003_audit_fixes.sql
+│       └── 003_complete_schema_upgrade.sql
 ├── .env.example
 └── package.json
 ```
@@ -172,7 +173,7 @@ Copy `.env.example` and configure your credentials:
 Run the three migrations in order in the Supabase SQL Editor (or via the Supabase CLI):
 1. `supabase/migrations/001_initial_schema.sql`
 2. `supabase/migrations/002_diagnostic_survey.sql`
-3. `supabase/migrations/003_audit_fixes.sql`
+3. `supabase/migrations/003_complete_schema_upgrade.sql`
 
 ### 3. Start the Backend (`apps/api`)
 ```bash
