@@ -975,3 +975,80 @@ html.dark .sos-input {
   border-color: rgba(255, 255, 255, 0.15) !important;
   color: #FAF6F0 !important;
 }
+
+/* ========================================================
+   METALLIC ARTIFACT FORGING ANIMATIONS & SLEEK SCROLLBARS
+   ======================================================== */
+@keyframes artifactSheenSweep {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.7;
+  }
+  55% {
+    transform: translateX(180%) skewX(-22deg);
+    opacity: 0.7;
+  }
+  100% {
+    transform: translateX(180%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes artifactHaloSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.artifact-sheen-sweep {
+  animation: artifactSheenSweep 3.8s ease-in-out infinite;
+}
+
+.artifact-halo-spin {
+  animation: artifactHaloSpin 26s linear infinite;
+  transform-origin: center;
+}
+
+/* Ultra-thin / hidden scrollbar for Recovery Days strip */
+.scrollbar-days-hidden {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-days-hidden::-webkit-scrollbar {
+  display: none;
+}
+
+/* Sleek custom scrollbar for Sanctuary Vault modal */
+.scrollbar-vault {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(140, 106, 79, 0.45) transparent;
+}
+.scrollbar-vault::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.scrollbar-vault::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scrollbar-vault::-webkit-scrollbar-thumb {
+  background-color: rgba(140, 106, 79, 0.42);
+  border-radius: 9999px;
+}
+.scrollbar-vault::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(140, 106, 79, 0.68);
+}
+html.dark .scrollbar-vault {
+  scrollbar-color: rgba(226, 186, 145, 0.35) transparent;
+}
+html.dark .scrollbar-vault::-webkit-scrollbar-thumb {
+  background-color: rgba(226, 186, 145, 0.32);
+}
+html.dark .scrollbar-vault::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(226, 186, 145, 0.55);
+}

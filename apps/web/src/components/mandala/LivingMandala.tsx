@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { Sparkles, Flame, Shield, Award, X } from "lucide-react";
+import { Sparkles, Flame, Shield, X } from "lucide-react";
+import { getArtifactStage } from "@/lib/gamification/evaluateRelics";
+import { STAGE_STYLES } from "@/lib/constants/artifacts";
 
 interface LivingMandalaProps {
   specialMissionCompleted: boolean;
@@ -10,9 +12,12 @@ interface LivingMandalaProps {
   mindMovementCompleted: boolean;
   alignmentPercentage: number;
   currentDay?: number;
+  completedDays?: number;
+  targetDays?: number;
   streak?: number;
   shields?: number;
   isPulsing?: boolean;
+  kintsugiRepaired?: boolean;
   onClose?: () => void;
 }
 
@@ -23,12 +28,28 @@ export function LivingMandala({
   mindMovementCompleted,
   alignmentPercentage,
   currentDay = 1,
+  completedDays,
+  targetDays = 28,
   streak = 0,
   shields = 1,
   isPulsing = false,
+  kintsugiRepaired = false,
   onClose,
 }: LivingMandalaProps) {
-  // 4 Recovery Pillars
+  const safeTarget = Math.max(1, targetDays || 28);
+  const resolvedCompleted = completedDays ?? Math.max(0, currentDay - 1);
+  const progressRatio = Math.min(1, Math.max(0, resolvedCompleted / safeTarget));
+  const stage = getArtifactStage(resolvedCompleted, safeTarget);
+  const stageMeta = STAGE_STYLES[stage];
+
+  // 12 outer mandala petals that illuminate progressively with overall recovery progress
+  const petalAngles = useMemo(
+    () => [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330],
+    []
+  );
+  const litPetals = Math.round(progressRatio * petalAngles.length);
+
+  // 4 Daily Recovery Pillars
   const rings = [
     {
       id: "ring1",
@@ -60,24 +81,10 @@ export function LivingMandala({
     },
   ];
 
-  // Milestone Tier computation
-  const tier = useMemo(() => {
-    if (currentDay < 8) {
-      return { name: "Bronze Tier", icon: "🥉", daysLeft: Math.max(0, 7 - currentDay) };
-    } else if (currentDay < 15) {
-      return { name: "Silver Tier", icon: "🥈", daysLeft: Math.max(0, 14 - currentDay) };
-    } else if (currentDay < 22) {
-      return { name: "Gold Tier", icon: "🥇", daysLeft: Math.max(0, 21 - currentDay) };
-    } else {
-      return { name: "Platinum Tier", icon: "💎", daysLeft: Math.max(0, 28 - currentDay) };
-    }
-  }, [currentDay]);
-
   return (
     <div
-      className="relative overflow-hidden rounded-2xl p-5 flex flex-col justify-between transition-all duration-300"
+      className="relative overflow-hidden rounded-2xl p-5 flex flex-col justify-between transition-all duration-300 bg-white dark:bg-[#241E19]"
       style={{
-        backgroundColor: "#FFFFFF",
         border: isPulsing
           ? "1.5px solid #D4AF37"
           : "1px solid rgba(42, 21, 3, 0.08)",
@@ -88,27 +95,21 @@ export function LivingMandala({
     >
       {/* Header */}
       <div className="flex items-center justify-between mb-3">
-        <span className="text-[11px] font-bold tracking-widest uppercase text-[#66350F] flex items-center gap-1.5">
+        <span className="text-[11px] font-bold tracking-widest uppercase text-[#66350F] dark:text-[#E2BA91] flex items-center gap-1.5">
           <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
-          Living Bullseye Mandala
+          Living Mandala
         </span>
         <div className="flex items-center gap-2">
-          <span className="text-[11px] font-bold text-[#66350F]/70">
-            Day {currentDay} of 28
+          <span className="text-[11px] font-bold text-[#66350F]/70 dark:text-[#C5B4A5]">
+            Day {Math.min(currentDay, safeTarget)} / {safeTarget}
           </span>
-          <div
-            className="px-2.5 py-0.5 rounded-full text-xs font-bold"
-            style={{
-              backgroundColor: "rgba(102, 53, 15, 0.08)",
-              color: "#66350F",
-            }}
-          >
-            {alignmentPercentage}% Aligned
+          <div className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#66350F]/10 text-[#66350F] dark:bg-white/10 dark:text-[#FAF6F0]">
+            {alignmentPercentage}%
           </div>
           {onClose && (
             <button
               onClick={onClose}
-              className="p-1 rounded-lg text-[#2A1503]/60 hover:text-[#2A1503] hover:bg-black/5 transition-colors cursor-pointer"
+              className="p-1 rounded-lg text-[#2A1503]/60 hover:text-[#2A1503] dark:text-[#C5B4A5] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
               aria-label="Close Mandala Popover"
             >
               <X className="w-4 h-4" />
@@ -117,9 +118,8 @@ export function LivingMandala({
         </div>
       </div>
 
-      {/* Center SVG Bullseye Mandala + Clean Bullet Legend */}
+      {/* Center SVG Mandala + Clean Bullet Legend */}
       <div className="flex items-center gap-5 my-2">
-        {/* Bullseye SVG Mandala */}
         <div
           className={`relative w-36 h-36 flex-shrink-0 flex items-center justify-center transition-transform duration-500 ${
             isPulsing ? "scale-105" : "scale-100"
@@ -133,8 +133,28 @@ export function LivingMandala({
               </filter>
             </defs>
 
-            {/* Subtle background guide circles - unbroken continuous circles */}
-            <circle cx="90" cy="90" r="82" stroke="#E8D8C4" strokeWidth="1" fill="none" opacity="0.45" />
+            {/* Progressively illuminated outer petals based on completedDays / targetDays */}
+            <g transform="translate(90 90)">
+              {petalAngles.map((deg, idx) => {
+                const isLit = idx < litPetals;
+                return (
+                  <path
+                    key={deg}
+                    d="M0,-88 C6,-82 6,-74 0,-68 C-6,-74 -6,-82 0,-88 Z"
+                    transform={`rotate(${deg})`}
+                    fill={isLit ? stageMeta.color : "transparent"}
+                    fillOpacity={isLit ? 0.55 : 0}
+                    stroke={isLit ? stageMeta.color : "#E8D8C4"}
+                    strokeWidth={isLit ? "1" : "0.75"}
+                    opacity={isLit ? 1 : 0.45}
+                    className="transition-all duration-500"
+                  />
+                );
+              })}
+            </g>
+
+            {/* Subtle background guide circles */}
+            <circle cx="90" cy="90" r="82" stroke="#E8D8C4" strokeWidth="0.9" fill="none" opacity="0.35" />
             <circle cx="90" cy="90" r="20" stroke="#E8D8C4" strokeWidth="1" fill="none" opacity="0.45" />
 
             {/* 4 Concentric Pillar Rings */}
@@ -144,7 +164,6 @@ export function LivingMandala({
 
               return (
                 <g key={ring.id}>
-                  {/* Inactive Track - Solid smooth continuous circular track */}
                   <circle
                     cx="90"
                     cy="90"
@@ -152,9 +171,8 @@ export function LivingMandala({
                     stroke="#E8D8C4"
                     strokeWidth="5"
                     fill="none"
-                    opacity="0.6"
+                    opacity="0.55"
                   />
-                  {/* Active Highlight Ring */}
                   <circle
                     cx="90"
                     cy="90"
@@ -179,10 +197,24 @@ export function LivingMandala({
               cx="90"
               cy="90"
               r="14"
-              fill={alignmentPercentage === 100 || isPulsing ? "#D4AF37" : "#66350F"}
+              fill={alignmentPercentage === 100 || isPulsing ? "#D4AF37" : stageMeta.color}
               className="transition-colors duration-400"
             />
             <circle cx="90" cy="90" r="8" fill="#FFF8EE" />
+
+            {/* Delicate warm-gold Kintsugi repair seam when a shield protected the streak */}
+            {kintsugiRepaired && (
+              <path
+                d="M24 38 L62 68 L54 88 L94 110 L114 96 L156 142"
+                stroke="#D4AF37"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                fill="none"
+                filter="url(#goldGlow)"
+                opacity="0.95"
+              />
+            )}
           </svg>
 
           {/* Center alignment overlay */}
@@ -196,10 +228,7 @@ export function LivingMandala({
         {/* Minimalist 4 Pillars Legend */}
         <div className="flex-1 min-w-0 space-y-2">
           {rings.map((r) => (
-            <div
-              key={r.id}
-              className="flex items-center gap-2 text-xs transition-colors duration-200"
-            >
+            <div key={r.id} className="flex items-center gap-2 text-xs">
               {r.completed ? (
                 <span
                   className="w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-black text-white flex-shrink-0 shadow-xs"
@@ -210,7 +239,7 @@ export function LivingMandala({
               ) : (
                 <span
                   className="w-4 h-4 rounded-full border flex items-center justify-center text-[10px] text-transparent flex-shrink-0"
-                  style={{ borderColor: "#C2B280", backgroundColor: "transparent" }}
+                  style={{ borderColor: "#C2B280" }}
                 >
                   ○
                 </span>
@@ -219,8 +248,8 @@ export function LivingMandala({
               <span
                 className={`truncate text-xs ${
                   r.completed
-                    ? "text-[#2A1503] font-semibold"
-                    : "text-[#2A1503]/55 font-medium"
+                    ? "text-[#2A1503] dark:text-[#FAF6F0] font-semibold"
+                    : "text-[#2A1503]/55 dark:text-[#C5B4A5]/60 font-medium"
                 }`}
               >
                 {r.name}
@@ -231,28 +260,26 @@ export function LivingMandala({
       </div>
 
       {/* Clean Single-Line Telemetry Strip */}
-      <div className="mt-3 pt-3 border-t border-[#2A1503]/8 flex items-center justify-between text-xs font-bold text-[#2A1503] flex-wrap gap-2">
-        {/* Streak */}
-        <div className="flex items-center gap-1.5 text-amber-700">
-          <Flame className="w-3.5 h-3.5 fill-amber-600 text-amber-600" />
-          <span>{streak} Day Streak</span>
+      <div className="mt-3 pt-3 border-t border-[#2A1503]/8 dark:border-white/10 flex items-center justify-between text-xs font-bold text-[#2A1503] dark:text-[#FAF6F0] flex-wrap gap-2">
+        <div className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400">
+          <Flame className="w-3.5 h-3.5 fill-amber-600 text-amber-600 dark:fill-amber-400 dark:text-amber-400" />
+          <span>{streak}d Streak</span>
         </div>
 
-        <div className="hidden sm:block h-3.5 w-[1px] bg-[#2A1503]/10" />
+        <div className="hidden sm:block h-3.5 w-[1px] bg-[#2A1503]/10 dark:bg-white/10" />
 
-        {/* Shields */}
-        <div className="flex items-center gap-1.5 text-sky-700">
-          <Shield className="w-3.5 h-3.5 fill-sky-600 text-sky-600" />
-          <span>{shields} Shields</span>
+        <div className="flex items-center gap-1.5 text-[#8C6A4F] dark:text-[#EED06B]">
+          <Shield className="w-3.5 h-3.5 fill-[#D4AF37]/25" />
+          <span>{shields}/3 Shields</span>
         </div>
 
-        <div className="hidden sm:block h-3.5 w-[1px] bg-[#2A1503]/10" />
+        <div className="hidden sm:block h-3.5 w-[1px] bg-[#2A1503]/10 dark:bg-white/10" />
 
-        {/* Milestone Rank Tier */}
-        <div className="flex items-center gap-1.5 text-[#66350F]">
-          <span>{tier.icon}</span>
-          <span>{tier.name} ({tier.daysLeft}d left)</span>
-        </div>
+        <span
+          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${stageMeta.badgeClass}`}
+        >
+          {stageMeta.label}
+        </span>
       </div>
     </div>
   );
