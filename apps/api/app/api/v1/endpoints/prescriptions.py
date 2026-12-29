@@ -1,6 +1,6 @@
 import logging
 import uuid
-from typing import Optional, Any
+from typing import Optional, Any, Mapping, cast
 from fastapi import APIRouter, HTTPException, status
 from app.schemas.prescription import (
     BiometricInput,
@@ -8,6 +8,7 @@ from app.schemas.prescription import (
     DietProtocol,
     ExerciseProtocol,
     MentalProtocol,
+    TrackType,
 )
 from app.services.synthesizer import generate_daily_prescription
 from app.engine.metrics import compute_all_metrics
@@ -78,28 +79,31 @@ async def generate_prescription(
                     .limit(1)
                     .execute()
                 )
-                if cached.data and len(cached.data) > 0:
-                    row = cached.data[0]
+                if cached.data and isinstance(cached.data[0], Mapping):
+                    row: dict[str, Any] = dict(cached.data[0])
                     logger.info(
                         f"Cache hit: returning cached prescription for user {biometrics.user_id}, "
                         f"track {biometrics.track}, day {effective_day}"
                     )
                     metrics = compute_all_metrics(biometrics)
+                    raw_tasks = row.get("routine_tasks")
+                    routine_tasks = [str(task) for task in raw_tasks] if isinstance(raw_tasks, list) else []
+                    day_number = int(row.get("day_number") or effective_day)
                     cached_rx = PrescriptionResponse(
-                        track=row["track"],
-                        day_number=row["day_number"],
-                        phase=row["phase"],
+                        track=cast(TrackType, row.get("track") or biometrics.track),
+                        day_number=day_number,
+                        phase=int(row.get("phase") or metrics.phase),
                         phase_name=metrics.phase_name,
                         computed_metrics=metrics,
-                        special_mission=row["special_mission"],
-                        routine_tasks=row["routine_tasks"],
+                        special_mission=str(row.get("special_mission") or ""),
+                        routine_tasks=routine_tasks,
                         diet_protocol=DietProtocol(**_to_dict(row.get("diet_protocol"))),
                         exercise_protocol=ExerciseProtocol(**_to_dict(row.get("exercise_protocol"))),
                         mental_protocol=MentalProtocol(**_to_dict(row.get("mental_protocol"))),
-                        why_this_works=row.get("why_this_works") or (
-                            f"In {metrics.phase_name} (Day {row['day_number']}), structured routine "
+                        why_this_works=str(row.get("why_this_works") or (
+                            f"In {metrics.phase_name} (Day {day_number}), structured routine "
                             f"and metabolic balance stimulate neuroplastic dopamine normalization."
-                        ),
+                        )),
                     )
                     _DAILY_PRESCRIPTION_CACHE[cache_key] = cached_rx
                     return cached_rx
@@ -124,6 +128,7 @@ async def generate_prescription(
                         "diet_protocol": prescription.diet_protocol.model_dump(),
                         "exercise_protocol": prescription.exercise_protocol.model_dump(),
                         "mental_protocol": prescription.mental_protocol.model_dump(),
+                        "why_this_works": prescription.why_this_works,
                     },
                     on_conflict="user_id,track,day_number"
                 ).execute()
@@ -188,6 +193,7 @@ async def recalculate_profile(biometrics: BiometricInput):
                         "diet_protocol": prescription.diet_protocol.model_dump(),
                         "exercise_protocol": prescription.exercise_protocol.model_dump(),
                         "mental_protocol": prescription.mental_protocol.model_dump(),
+                        "why_this_works": prescription.why_this_works,
                     },
                     on_conflict="user_id,track,day_number"
                 ).execute()
