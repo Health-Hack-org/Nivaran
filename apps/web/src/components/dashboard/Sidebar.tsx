@@ -83,6 +83,7 @@ export function Sidebar({
 
   // State: Default vs Edit Profile View
   const [isEditing, setIsEditing] = useState(false);
+  const [age, setAge] = useState(profile.age || 24);
   const [height, setHeight] = useState(profile.height_cm || 175);
   const [weight, setWeight] = useState(profile.weight_kg || 70);
   const [diet, setDiet] = useState(profile.dietary_preference || "vegetarian");
@@ -91,6 +92,7 @@ export function Sidebar({
 
   // Sync state if profile prop changes
   useEffect(() => {
+    setAge(profile.age || 24);
     setHeight(profile.height_cm || 175);
     setWeight(profile.weight_kg || 70);
     setDiet(profile.dietary_preference || "vegetarian");
@@ -130,6 +132,7 @@ export function Sidebar({
     try {
       const updatedProfile: UserProfile = {
         ...profile,
+        age: Number(age) || profile.age,
         height_cm: Number(height),
         weight_kg: Number(weight),
         dietary_preference: diet as any,
@@ -335,6 +338,22 @@ export function Sidebar({
                 >
                   Cancel
                 </button>
+              </div>
+
+              {/* Age */}
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-[#6E5D52] block">
+                  Age (Years)
+                </label>
+                <input
+                  type="number"
+                  value={age}
+                  onChange={(e) => setAge(Number(e.target.value))}
+                  min={10}
+                  max={120}
+                  required
+                  className="w-full p-2.5 rounded-xl border border-[#EAE5DE] bg-white text-xs font-semibold text-[#2D221A] outline-none focus:border-[#8C6A4F]"
+                />
               </div>
 
               {/* Height */}

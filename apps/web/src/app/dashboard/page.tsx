@@ -18,6 +18,12 @@ import {
 import { SpringCheck } from "@/components/ui/SpringCheck";
 import { Sidebar } from "@/components/dashboard/Sidebar";
 import { UrgeSOSModal } from "@/components/dashboard/UrgeSOSModal";
+import { TrophyProgress } from "@/components/dashboard/TrophyProgress";
+import { SanctuaryVaultModal } from "@/components/artifacts/SanctuaryVaultModal";
+import {
+  RelicUnlockToast,
+  type RelicRevealPayload,
+} from "@/components/artifacts/RelicUnlockToast";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 
 import {
@@ -25,15 +31,24 @@ import {
   TrackType,
   PrescriptionResponse,
   BiometricInput,
+  UserRelicRow,
 } from "@/types";
 import { generatePrescription, recalculateProfilePrescription } from "@/lib/api";
 import {
   getSupabaseBrowserClient,
   isSupabaseConfigured,
+  isPlaceholderUsername,
   isValidUuid,
   sanitizeProfileForDb,
   sanitizeTrackProgressForDb,
 } from "@/lib/supabase/client";
+import {
+  calculateShieldGrant,
+  checkKintsugiShieldOnLoad,
+  evaluateDailyUnlocks,
+  getArtifactStage,
+} from "@/lib/gamification/evaluateRelics";
+import type { RelicKey } from "@/lib/constants/artifacts";
 
 // Track-specific fallback prescriptions if backend is initializing or unreachable
 const TRACK_FALLBACK_CONTENT: Record<
@@ -590,6 +605,29 @@ function persistPrescriptionToStorage(
   }
 }
 
+function getRelicsStorageKey(userId: string | null | undefined): string {
+  return `nivaran_relics_${userId || "guest"}`;
+}
+
+function loadRelicsFromStorage(userId: string | null | undefined): UserRelicRow[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(getRelicsStorageKey(userId));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as UserRelicRow[];
+    }
+  } catch {}
+  return [];
+}
+
+function saveRelicsToStorage(userId: string | null | undefined, rows: UserRelicRow[]) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(getRelicsStorageKey(userId), JSON.stringify(rows));
+  } catch {}
+}
+
 interface DashboardTrackProgress {
   currentDay: number;
   streak: number;
@@ -600,6 +638,7 @@ interface DashboardTrackProgress {
   surveyResponses?: any[];
   startedDate?: string;
   timezone?: string;
+  lastUpdatedAt?: string;
 }
 
 export default function DashboardPage() {
@@ -749,6 +788,12 @@ export default function DashboardPage() {
   const [isGuest, setIsGuest] = useState<boolean>(false);
   const [showLoginModal, setShowLoginModal] = useState<boolean>(false);
 
+  // Forged Artifacts, Kintsugi Shields & Sanctuary Vault State
+  const [userRelics, setUserRelics] = useState<UserRelicRow[]>([]);
+  const [isVaultOpen, setIsVaultOpen] = useState<boolean>(false);
+  const [revealPayload, setRevealPayload] = useState<RelicRevealPayload | null>(null);
+  const [kintsugiRepaired, setKintsugiRepaired] = useState<boolean>(false);
+
   // Active track progress & target days calculation
   const activeTrackProgress = allTracksProgress[currentTrack] || {
     currentDay: 1,
@@ -784,12 +829,18 @@ export default function DashboardPage() {
 
       // 1. Check for active session in Supabase Auth or local guest seeker session
       let isGuestUser = false;
+      let authMetaUsername = "";
+      let authEmail = "";
       if (supabase && isSupabaseConfigured()) {
         try {
           const { data: { user } } = await supabase.auth.getUser();
           if (user) {
             activeUserId = user.id;
             isGuestUser = false;
+            authMetaUsername = typeof user.user_metadata?.username === "string"
+              ? user.user_metadata.username.trim()
+              : "";
+            authEmail = user.email || "";
           }
         } catch (authErr) {
           console.warn("Supabase auth query error on dashboard mount:", authErr);
@@ -828,8 +879,9 @@ export default function DashboardPage() {
 
       if (!isSubscribed) return;
 
-      // 2. Fetch Profile from Supabase (if valid UUID) or localStorage
+      // 2. Fetch Profile from Supabase (authoritative when present) or fall back to localStorage
       let loadedProfile = DEFAULT_PROFILE;
+      let hasSupabaseProfile = false;
       if (supabase && isSupabaseConfigured() && isValidUuid(activeUserId)) {
         try {
           const { data: profRow } = await supabase
@@ -839,6 +891,7 @@ export default function DashboardPage() {
             .maybeSingle();
 
           if (profRow) {
+            hasSupabaseProfile = true;
             loadedProfile = {
               ...DEFAULT_PROFILE,
               ...profRow,
@@ -850,20 +903,53 @@ export default function DashboardPage() {
         }
       }
 
-      const savedProfile = localStorage.getItem("nivaran_profile");
-      if (savedProfile) {
-        try {
-          const parsed = JSON.parse(savedProfile);
-          loadedProfile = {
-            ...loadedProfile,
-            ...parsed,
-            active_track: parsed.active_track || loadedProfile.active_track || "sm",
-          };
-        } catch {}
+      // Only use localStorage profile when no Supabase profile row was found (guest / offline mode)
+      if (!hasSupabaseProfile) {
+        const savedProfile = localStorage.getItem("nivaran_profile");
+        if (savedProfile) {
+          try {
+            const parsed = JSON.parse(savedProfile);
+            loadedProfile = {
+              ...loadedProfile,
+              ...parsed,
+              active_track: parsed.active_track || loadedProfile.active_track || "sm",
+            };
+          } catch {}
+        }
       }
 
       if (activeUserId && loadedProfile.id === DEFAULT_PROFILE.id) {
         loadedProfile.id = activeUserId;
+      }
+
+      // Self-heal placeholder "Seeker" usernames for authenticated users using their real signup name
+      if (!isGuestUser && isPlaceholderUsername(loadedProfile.username)) {
+        let localAuthName = "";
+        try {
+          const rawAuth = localStorage.getItem("nivaran_auth_user");
+          if (rawAuth) localAuthName = JSON.parse(rawAuth)?.username || "";
+        } catch {}
+        const emailHandle = authEmail ? authEmail.split("@")[0] : "";
+        const realName =
+          (!isPlaceholderUsername(authMetaUsername) ? authMetaUsername : "") ||
+          (!isPlaceholderUsername(localAuthName) ? localAuthName.trim() : "") ||
+          (emailHandle ? emailHandle.trim() : "");
+
+        if (realName) {
+          loadedProfile = { ...loadedProfile, username: realName };
+          if (supabase && isSupabaseConfigured() && isValidUuid(activeUserId)) {
+            try {
+              const dbProfile = sanitizeProfileForDb(loadedProfile);
+              await supabase.from("profiles").update({ username: realName }).eq("id", activeUserId);
+              // Ensure profile row exists if it was missing
+              if (!dbProfile.username) {
+                await supabase.from("profiles").upsert({ ...dbProfile, username: realName });
+              }
+            } catch (healErr) {
+              console.warn("Username sync warning:", healErr);
+            }
+          }
+        }
       }
 
       if (isSubscribed) {
@@ -911,6 +997,7 @@ export default function DashboardPage() {
                   surveyResponses: row.survey_responses || undefined,
                   startedDate: row.started_date || undefined,
                   timezone: row.timezone || undefined,
+                  lastUpdatedAt: row.updated_at || undefined,
                 };
               }
             });
@@ -1158,6 +1245,140 @@ export default function DashboardPage() {
         } catch (logErr) {
           console.warn("Error querying daily_logs from Supabase:", logErr);
         }
+      }
+
+      // 6. Load unlocked relics (Supabase primary + localStorage fallback) & evaluate Kintsugi Shield
+      let loadedRelics: UserRelicRow[] = loadRelicsFromStorage(activeUserId);
+      if (supabase && isSupabaseConfigured() && isValidUuid(activeUserId)) {
+        try {
+          const { data: relicRows } = await supabase
+            .from("user_relics")
+            .select("id, user_id, track, relic_key, stage, metadata, unlocked_at")
+            .eq("user_id", activeUserId);
+
+          if (relicRows && Array.isArray(relicRows)) {
+            loadedRelics = relicRows as UserRelicRow[];
+            saveRelicsToStorage(activeUserId, loadedRelics);
+          }
+        } catch (relicErr) {
+          console.warn("Error fetching user_relics:", relicErr);
+        }
+      }
+
+      const activeProgOnLoad = progressMap[activeTrack];
+      const shieldCheck = checkKintsugiShieldOnLoad({
+        lastUpdatedAt: activeProgOnLoad?.lastUpdatedAt,
+        currentStreak: activeProgOnLoad?.streak || 0,
+        shields: activeProgOnLoad?.shields ?? 1,
+        timezone: activeProgOnLoad?.timezone || "Asia/Kolkata",
+      });
+
+      if (shieldCheck.action === "repaired" || shieldCheck.action === "reset") {
+        const nowIsoLoad = new Date().toISOString();
+        progressMap[activeTrack] = {
+          ...activeProgOnLoad,
+          streak: shieldCheck.newStreak,
+          shields: shieldCheck.newShields,
+          lastUpdatedAt: nowIsoLoad,
+        };
+        if (isSubscribed) {
+          setAllTracksProgress({ ...progressMap });
+          localStorage.setItem("nivaran_all_tracks_progress", JSON.stringify(progressMap));
+        }
+
+        if (supabase && isSupabaseConfigured() && isValidUuid(activeUserId)) {
+          try {
+            await supabase.from("track_progress").upsert(
+              sanitizeTrackProgressForDb({
+                user_id: activeUserId,
+                track: activeTrack,
+                current_day: activeProgOnLoad.currentDay,
+                streak: shieldCheck.newStreak,
+                shields: shieldCheck.newShields,
+                target_days: activeProgOnLoad.targetDays,
+                severity_score: activeProgOnLoad.severityScore,
+                severity_level: activeProgOnLoad.severityLevel,
+                survey_responses: activeProgOnLoad.surveyResponses,
+                started_date: activeProgOnLoad.startedDate,
+                timezone: activeProgOnLoad.timezone,
+                updated_at: nowIsoLoad,
+              }),
+              { onConflict: "user_id,track" }
+            );
+          } catch (shieldSyncErr) {
+            console.warn("Shield check sync warning:", shieldSyncErr);
+          }
+        }
+
+        if (shieldCheck.action === "repaired") {
+          const repairedStage = getArtifactStage(
+            Math.max(0, (activeProgOnLoad.currentDay || 1) - 1),
+            activeProgOnLoad.targetDays || 28
+          );
+          const alreadyHasKintsugi = loadedRelics.some(
+            (r) => r.track === activeTrack && r.relic_key === "kintsugi_return"
+          );
+
+          if (!alreadyHasKintsugi) {
+            const newKintsugiRow: UserRelicRow = {
+              id: `local-kintsugi-${Date.now()}`,
+              user_id: activeUserId || "guest",
+              track: activeTrack,
+              relic_key: "kintsugi_return",
+              stage: repairedStage,
+              metadata: {
+                completedDays: Math.max(0, (activeProgOnLoad.currentDay || 1) - 1),
+                targetDays: activeProgOnLoad.targetDays || 28,
+                streak: shieldCheck.newStreak,
+              },
+              unlocked_at: nowIsoLoad,
+            };
+
+            if (supabase && isSupabaseConfigured() && isValidUuid(activeUserId)) {
+              try {
+                const { data: inserted } = await supabase
+                  .from("user_relics")
+                  .upsert(
+                    {
+                      user_id: activeUserId,
+                      track: activeTrack,
+                      relic_key: "kintsugi_return",
+                      stage: repairedStage,
+                      metadata: newKintsugiRow.metadata,
+                    },
+                    { onConflict: "user_id,track,relic_key" }
+                  )
+                  .select("id, user_id, track, relic_key, stage, metadata, unlocked_at")
+                  .maybeSingle();
+
+                if (inserted) {
+                  loadedRelics = [...loadedRelics, inserted as UserRelicRow];
+                } else {
+                  loadedRelics = [...loadedRelics, newKintsugiRow];
+                }
+              } catch {
+                loadedRelics = [...loadedRelics, newKintsugiRow];
+              }
+            } else {
+              loadedRelics = [...loadedRelics, newKintsugiRow];
+            }
+            saveRelicsToStorage(activeUserId, loadedRelics);
+          }
+
+          if (isSubscribed) {
+            setKintsugiRepaired(true);
+            setRevealPayload({
+              track: activeTrack,
+              stage: repairedStage,
+              newRelicKeys: alreadyHasKintsugi ? [] : ["kintsugi_return"],
+              kintsugiNotice: true,
+            });
+          }
+        }
+      }
+
+      if (isSubscribed) {
+        setUserRelics(loadedRelics);
       }
     }
 
@@ -1550,8 +1771,12 @@ export default function DashboardPage() {
       shields: 1,
       targetDays: targetDays,
     };
+    const completedDays = currentDayNumber;
+    const prevCompletedDays = Math.max(0, currentDayNumber - 1);
+    const prevStage = getArtifactStage(prevCompletedDays, targetDays);
+    const newStage = getArtifactStage(completedDays, targetDays);
     const newStreak = (activeProgress.streak || 0) + 1;
-    const newShields = newStreak % 3 === 0 ? (activeProgress.shields || 1) + 1 : (activeProgress.shields || 1);
+    const newShields = calculateShieldGrant(newStreak, activeProgress.shields ?? 1);
     const nextDay = Math.max(activeProgress.currentDay || currentDayNumber, currentDayNumber) + 1;
     const nowIso = new Date().toISOString();
 
@@ -1562,6 +1787,8 @@ export default function DashboardPage() {
 
     // 2. Sync completion to Supabase daily_logs and track_progress in background if authenticated
     const supabase = getSupabaseBrowserClient();
+    let consecutiveFullDays = allTasksCompleted ? 1 : 0;
+
     if (supabase && isSupabaseConfigured() && isValidUuid(profile.id)) {
       try {
         await supabase.from("daily_logs").upsert(
@@ -1593,9 +1820,122 @@ export default function DashboardPage() {
           }),
           { onConflict: "user_id,track" }
         );
+
+        // Compute consecutiveFullDays from daily_logs for Clean Sweep relic
+        const { data: recentLogs } = await supabase
+          .from("daily_logs")
+          .select("day_number, tasks_completed")
+          .eq("user_id", profile.id)
+          .eq("track", currentTrack)
+          .order("day_number", { ascending: false })
+          .limit(10);
+
+        if (recentLogs && Array.isArray(recentLogs)) {
+          const fullTaskThreshold = Math.max(totalTasks, 7);
+          const logMap = new Map<number, number>();
+          recentLogs.forEach((r: any) => {
+            const count = Array.isArray(r.tasks_completed) ? r.tasks_completed.length : 0;
+            logMap.set(Number(r.day_number), count);
+          });
+          let streakFull = 0;
+          for (let d = currentDayNumber; d >= 1; d -= 1) {
+            const cnt = d === currentDayNumber ? completedIds.length : logMap.get(d) || 0;
+            if (cnt >= fullTaskThreshold) {
+              streakFull += 1;
+            } else {
+              break;
+            }
+          }
+          consecutiveFullDays = streakFull;
+        }
       } catch (e) {
         console.warn("Supabase completion sync warning:", e);
       }
+    } else if (allTasksCompleted) {
+      // Offline / guest fallback count for Clean Sweep
+      let streakFull = 1;
+      for (let d = currentDayNumber - 1; d >= 1; d -= 1) {
+        const prevSaved = getSavedTaskState(profile.id, currentTrack, d);
+        if (prevSaved && getCompletedTaskIds(prevSaved).length >= Math.max(totalTasks, 7)) {
+          streakFull += 1;
+        } else {
+          break;
+        }
+      }
+      consecutiveFullDays = streakFull;
+    }
+
+    // 2b. Evaluate deterministic relics & material stage upgrades (Zero AI calls)
+    const existingKeys = userRelics
+      .filter((r) => r.track === currentTrack)
+      .map((r) => r.relic_key as RelicKey);
+
+    const unlockResult = evaluateDailyUnlocks({
+      track: currentTrack,
+      completedDays,
+      targetDays,
+      streak: newStreak,
+      consecutiveFullDays,
+      shieldUsedNow: false,
+      existingRelicKeys: existingKeys,
+    });
+
+    if (unlockResult.newRelicKeys.length > 0) {
+      const newRows: UserRelicRow[] = unlockResult.newRelicKeys.map((relicKey) => ({
+        id: `local-${currentTrack}-${relicKey}-${Date.now()}`,
+        user_id: profile.id || "guest",
+        track: currentTrack,
+        relic_key: relicKey,
+        stage: unlockResult.stage,
+        metadata: unlockResult.metadata,
+        unlocked_at: nowIso,
+      }));
+
+      let persistedRows = newRows;
+      if (supabase && isSupabaseConfigured() && isValidUuid(profile.id)) {
+        try {
+          const upsertPayload = newRows.map((row) => ({
+            user_id: profile.id,
+            track: row.track,
+            relic_key: row.relic_key,
+            stage: row.stage,
+            metadata: row.metadata,
+          }));
+          const { data: insertedRows } = await supabase
+            .from("user_relics")
+            .upsert(upsertPayload, { onConflict: "user_id,track,relic_key" })
+            .select("id, user_id, track, relic_key, stage, metadata, unlocked_at");
+
+          if (insertedRows && Array.isArray(insertedRows) && insertedRows.length > 0) {
+            persistedRows = insertedRows as UserRelicRow[];
+          }
+        } catch (relicSaveErr) {
+          console.warn("Supabase user_relics upsert warning:", relicSaveErr);
+        }
+      }
+
+      setUserRelics((prev) => {
+        const merged = [...prev];
+        persistedRows.forEach((nr) => {
+          if (!merged.some((e) => e.track === nr.track && e.relic_key === nr.relic_key)) {
+            merged.push(nr);
+          }
+        });
+        saveRelicsToStorage(profile.id, merged);
+        return merged;
+      });
+    }
+
+    const stageUpgraded = newStage !== prevStage;
+    const completedPercent = Math.min(100, Math.round((completedDays / Math.max(1, targetDays)) * 100));
+    if (unlockResult.newRelicKeys.length > 0 || stageUpgraded) {
+      setRevealPayload({
+        track: currentTrack,
+        stage: newStage,
+        progressPercent: completedPercent,
+        stageUpgraded,
+        newRelicKeys: unlockResult.newRelicKeys,
+      });
     }
 
     // 3. Call FastAPI to generate Day current_day + 1 prescription, update local state, and refresh dashboard
@@ -1709,7 +2049,8 @@ export default function DashboardPage() {
         if (
           key.startsWith("nivaran_tasks_") ||
           key.startsWith("nivaran_day_done_") ||
-          key.startsWith("nivaran_rx_")
+          key.startsWith("nivaran_rx_") ||
+          key.startsWith("nivaran_relics_")
         ) {
           localStorage.removeItem(key);
         }
@@ -1858,58 +2199,27 @@ export default function DashboardPage() {
         {/* B. MAIN CANVAS: 3 SIMPLE FOCUSED BLOCKS                  */}
         {/* ======================================================== */}
         <main className="space-y-6">
-          {/* SECTION 1: PROGRESS */}
-          <section className="bg-white rounded-2xl p-6 border border-[#EAE5DE] shadow-xs space-y-4">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <div>
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <span className="text-2xl sm:text-3xl font-black text-[#2D221A]">
-                    Day {currentDayNumber} <span className="text-[#6E5D52] font-semibold text-lg sm:text-xl">/ {targetDays}</span>
-                  </span>
-                  {isMounted && activeTrackProgress.severityScore && (
-                    <span
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border ${
-                        activeTrackProgress.severityLevel === "minor"
-                          ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                          : activeTrackProgress.severityLevel === "severe"
-                          ? "bg-rose-50 text-rose-800 border-rose-200"
-                          : "bg-amber-50 text-amber-800 border-amber-200"
-                      }`}
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                      <span className="capitalize">{activeTrackProgress.severityLevel || "Moderate"} Dependency</span>
-                      <span className="opacity-75">· {activeTrackProgress.severityScore.toFixed(1)}/10</span>
-                    </span>
-                  )}
-                </div>
-                <span className="text-xs text-[#6E5D52] font-medium block mt-0.5">
-                  Phase {prescription.phase || 1} · {prescription.phase_name?.replace(/^Phase \d+\s*[·-]\s*/, "") || "Acute Stabilization"}
-                </span>
-              </div>
-
-              {/* Streak Counter */}
-              <div className="bg-[#F0ECE7] text-[#8C6A4F] border border-[#EAE5DE] px-3.5 py-1.5 rounded-xl font-bold text-sm sm:text-base flex items-center gap-1.5">
-                <Flame className="w-4 h-4 fill-[#8C6A4F] text-[#8C6A4F]" />
-                <span>{activeTrackProgress.streak || 0} Days Streak</span>
-              </div>
-            </div>
-
-            {/* Progress bar */}
-            <div className="space-y-1.5 pt-1">
-              <div className="flex items-center justify-between text-xs text-[#6E5D52] font-semibold">
-                <span>Milestone Progress</span>
-                <span>{progressPercent}%</span>
-              </div>
-              <div className="w-full h-2.5 rounded-full bg-[#F0ECE7] overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-[#8C6A4F] transition-all duration-300"
-                  style={{ width: `${progressPercent}%` }}
-                />
-              </div>
-            </div>
+          {/* SECTION 1: UNIFIED PROGRESS & FORGING ARTIFACT */}
+          <section className="bg-white rounded-2xl p-6 border border-[#EAE5DE] shadow-xs space-y-5">
+            <TrophyProgress
+              track={currentTrack}
+              currentDay={currentDayNumber}
+              targetDays={targetDays}
+              streak={activeTrackProgress.streak || 0}
+              shields={activeTrackProgress.shields ?? 1}
+              unlockedRelicCount={
+                userRelics.filter((r) => r.track === currentTrack).length
+              }
+              totalRelics={7}
+              severityScore={isMounted ? activeTrackProgress.severityScore : undefined}
+              severityLevel={isMounted ? activeTrackProgress.severityLevel : undefined}
+              phaseLabel={`Phase ${prescription.phase || 1} · ${prescription.phase_name?.replace(/^Phase \d+\s*[·-]\s*/, "") || "Acute Stabilization"}`}
+              kintsugiRepaired={kintsugiRepaired}
+              onOpenVault={() => setIsVaultOpen(true)}
+            />
 
             {/* Day Selector / Timeline */}
-            <div className="pt-2 border-t border-[#EAE5DE]">
+            <div className="pt-3 border-t border-[#EAE5DE]">
               <div className="flex items-center justify-between text-xs text-[#6E5D52] font-semibold mb-2">
                 <span>Recovery Days</span>
                 {isGuest ? (
@@ -1923,7 +2233,7 @@ export default function DashboardPage() {
                   </span>
                 )}
               </div>
-              <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-thin">
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-days-hidden">
                 {Array.from({ length: Math.min(targetDays, 14) }, (_, idx) => {
                   const dayNum = idx + 1;
                   const isActive = dayNum === currentDayNumber;
@@ -2095,6 +2405,22 @@ export default function DashboardPage() {
           </section>
         </main>
       </div>
+
+      {/* Sanctuary Vault Modal */}
+      <SanctuaryVaultModal
+        isOpen={isVaultOpen}
+        onClose={() => setIsVaultOpen(false)}
+        activeTrack={currentTrack}
+        allTracksProgress={allTracksProgress}
+        relics={userRelics}
+        kintsugiRepaired={kintsugiRepaired}
+      />
+
+      {/* Relic Unlock / Stage Upgrade Toast */}
+      <RelicUnlockToast
+        payload={revealPayload}
+        onDismiss={() => setRevealPayload(null)}
+      />
 
       {/* Interactive SOS Urge Modal */}
       <UrgeSOSModal

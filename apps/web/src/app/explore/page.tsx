@@ -32,6 +32,7 @@ import {
   sanitizeProfileForDb,
   sanitizeTrackProgressForDb,
   getLocalDateString,
+  isPlaceholderUsername,
   isValidUuid,
 } from "@/lib/supabase/client";
 import {
@@ -72,8 +73,8 @@ function ExploreContent() {
   const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
 
   // Biometrics state (for Step 2)
-  const [bioUsername, setBioUsername] = useState("Seeker");
-  const [bioAge, setBioAge] = useState(25);
+  const [bioUsername, setBioUsername] = useState("");
+  const [bioAge, setBioAge] = useState<number | "">("");
   const [bioGender, setBioGender] = useState<Gender>("male");
   const [bioHeightCm, setBioHeightCm] = useState(175);
   const [bioWeightKg, setBioWeightKg] = useState(70);
@@ -139,6 +140,22 @@ function ExploreContent() {
             setHasActiveTrackProgress(Boolean(localTrack));
           }
 
+          // Resolve real username from auth metadata / local auth even before profiles row exists
+          const authMetaUsername = data.user.user_metadata?.username;
+          const emailHandle = data.user.email?.split("@")[0];
+          let localAuthUsername = "";
+          try {
+            const rawLocalAuth = localStorage.getItem("nivaran_auth_user");
+            if (rawLocalAuth) localAuthUsername = JSON.parse(rawLocalAuth)?.username || "";
+          } catch {}
+          const resolvedAuthName =
+            (!isPlaceholderUsername(authMetaUsername) ? authMetaUsername.trim() : "") ||
+            (!isPlaceholderUsername(localAuthUsername) ? localAuthUsername.trim() : "") ||
+            (emailHandle ? emailHandle.trim() : "");
+          if (resolvedAuthName) {
+            setBioUsername(resolvedAuthName);
+          }
+
           // Check profile row
           try {
             const { data: prof } = await supabase
@@ -148,17 +165,22 @@ function ExploreContent() {
               .maybeSingle();
 
             if (prof && prof.height_cm) {
+              const bestName =
+                (!isPlaceholderUsername(prof.username) ? prof.username.trim() : "") ||
+                resolvedAuthName ||
+                "Seeker";
+              const syncedProf = { ...prof, username: bestName };
               setHasExistingProfile(true);
-              setUserProfile(prof);
-              setBioUsername(prof.username || data.user.user_metadata?.username || "Seeker");
-              setBioAge(prof.age || 25);
+              setUserProfile(syncedProf);
+              setBioUsername(bestName);
+              setBioAge(prof.age || "");
               setBioGender(prof.gender || "male");
               setBioHeightCm(prof.height_cm || 175);
               setBioWeightKg(prof.weight_kg || 70);
               setBioActivityLevel(prof.activity_level || "light");
               setBioDiet(prof.dietary_preference || "vegetarian");
               setBioMedicalFlags(prof.medical_flags || []);
-              localStorage.setItem("nivaran_profile", JSON.stringify(prof));
+              localStorage.setItem("nivaran_profile", JSON.stringify(syncedProf));
             }
           } catch {}
           return;
@@ -168,9 +190,15 @@ function ExploreContent() {
       // Local mock check
       const localUser = localStorage.getItem("nivaran_auth_user");
       const localProfile = localStorage.getItem("nivaran_profile");
+      let parsedLocalUserName = "";
       if (localUser) {
         try {
-          setCurrentUser(JSON.parse(localUser));
+          const parsedUser = JSON.parse(localUser);
+          setCurrentUser(parsedUser);
+          if (!isPlaceholderUsername(parsedUser?.username)) {
+            parsedLocalUserName = parsedUser.username.trim();
+            setBioUsername(parsedLocalUserName);
+          }
         } catch {
           // ignore
         }
@@ -181,8 +209,12 @@ function ExploreContent() {
           if (parsed && parsed.height_cm) {
             setHasExistingProfile(true);
             setUserProfile(parsed);
-            setBioUsername(parsed.username || "Seeker");
-            setBioAge(parsed.age || 25);
+            setBioUsername(
+              (!isPlaceholderUsername(parsed.username) ? parsed.username.trim() : "") ||
+                parsedLocalUserName ||
+                "Seeker"
+            );
+            setBioAge(parsed.age || "");
             setBioGender(parsed.gender || "male");
             setBioHeightCm(parsed.height_cm || 175);
             setBioWeightKg(parsed.weight_kg || 70);
@@ -289,19 +321,35 @@ function ExploreContent() {
         } catch { }
       }
 
+      let localAuthName = "";
+      try {
+        const rawLocal = localStorage.getItem("nivaran_auth_user");
+        if (rawLocal) localAuthName = JSON.parse(rawLocal)?.username || "";
+      } catch {}
+
       const userId = activeUser?.id || userProfile?.id || "user-" + Date.now();
       const sanitizedUsername =
-        (bioUsername || "").trim() ||
-        userProfile?.username ||
-        activeUser?.user_metadata?.username ||
+        (!isPlaceholderUsername(bioUsername) ? bioUsername.trim() : "") ||
+        (!isPlaceholderUsername(activeUser?.user_metadata?.username)
+          ? activeUser.user_metadata.username.trim()
+          : "") ||
+        (!isPlaceholderUsername(localAuthName) ? localAuthName.trim() : "") ||
+        (!isPlaceholderUsername(userProfile?.username) ? userProfile!.username.trim() : "") ||
         activeUser?.email?.split("@")[0] ||
         "Seeker";
+
+      const numericAge = Number(bioAge);
+      if (!numericAge || numericAge < 10 || numericAge > 120) {
+        setAuthError("Please enter a valid age between 10 and 120.");
+        setIsSubmittingBio(false);
+        return;
+      }
 
       const profileData: UserProfile = {
         id: userId,
         username: sanitizedUsername,
         gender: bioGender,
-        age: Number(bioAge),
+        age: numericAge,
         height_cm: Number(bioHeightCm),
         weight_kg: Number(bioWeightKg),
         activity_level: bioActivityLevel,
@@ -381,20 +429,38 @@ function ExploreContent() {
         } catch { }
       }
 
+      let localAuthNamePlan = "";
+      try {
+        const rawLocal = localStorage.getItem("nivaran_auth_user");
+        if (rawLocal) localAuthNamePlan = JSON.parse(rawLocal)?.username || "";
+      } catch {}
+
+      const resolvedPlanUsername =
+        (!isPlaceholderUsername(userProfile?.username) ? userProfile!.username.trim() : "") ||
+        (!isPlaceholderUsername(bioUsername) ? bioUsername.trim() : "") ||
+        (!isPlaceholderUsername(activeUser?.user_metadata?.username)
+          ? activeUser.user_metadata.username.trim()
+          : "") ||
+        (!isPlaceholderUsername(localAuthNamePlan) ? localAuthNamePlan.trim() : "") ||
+        activeUser?.email?.split("@")[0] ||
+        "Seeker";
+
       const userId = activeUser?.id || userProfile?.id || "user-" + Date.now();
-      const profile: UserProfile = userProfile || {
-        id: userId,
-        username: bioUsername || "Seeker",
-        age: bioAge,
-        gender: bioGender,
-        height_cm: bioHeightCm,
-        weight_kg: bioWeightKg,
-        activity_level: bioActivityLevel,
-        active_track: selectedTrack,
-        dietary_preference: bioDiet,
-        medical_flags: bioMedicalFlags,
-        medical_notes: "",
-      };
+      const profile: UserProfile = userProfile
+        ? { ...userProfile, username: resolvedPlanUsername }
+        : {
+            id: userId,
+            username: resolvedPlanUsername,
+            age: Number(bioAge) || 24,
+            gender: bioGender,
+            height_cm: bioHeightCm,
+            weight_kg: bioWeightKg,
+            activity_level: bioActivityLevel,
+            active_track: selectedTrack,
+            dietary_preference: bioDiet,
+            medical_flags: bioMedicalFlags,
+            medical_notes: "",
+          };
 
       const userTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
       const startedDate = getLocalDateString(userTimezone);
@@ -1164,10 +1230,13 @@ function ExploreContent() {
                         </label>
                         <input
                           type="number"
-                          min={14}
-                          max={99}
+                          min={10}
+                          max={120}
+                          placeholder="Enter your age"
                           value={bioAge}
-                          onChange={(e) => setBioAge(Number(e.target.value))}
+                          onChange={(e) =>
+                            setBioAge(e.target.value === "" ? "" : Number(e.target.value))
+                          }
                           required
                           className="w-full p-2.5 rounded-xl border border-[#E8EEE7] text-xs text-[#35291F] focus:border-[#8C6A4F] focus:ring-1 focus:ring-[#8C6A4F] outline-none"
                         />

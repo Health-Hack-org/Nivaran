@@ -52,7 +52,11 @@ function AuthForm() {
         if (data.user) {
           localStorage.setItem(
             "nivaran_auth_user",
-            JSON.stringify({ id: data.user.id, email: data.user.email })
+            JSON.stringify({
+              id: data.user.id,
+              email: data.user.email,
+              username: data.user.user_metadata?.username || "",
+            })
           );
 
           // Robust check if user has an active recovery in progress across all persistent indicators
@@ -163,12 +167,14 @@ function AuthForm() {
     try {
       const supabase = getSupabaseBrowserClient();
 
+      const chosenUsername = username.trim() || email.trim().split("@")[0] || "Seeker";
+
       if (supabase && isSupabaseConfigured()) {
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password,
           options: {
-            data: { username: username.trim() || "Seeker" },
+            data: { username: chosenUsername },
           },
         });
 
@@ -179,7 +185,7 @@ function AuthForm() {
             const mockUser = {
               id: "local-user-" + Date.now(),
               email: email.trim() || "seeker@example.com",
-              username: username.trim() || "Seeker",
+              username: chosenUsername,
             };
             localStorage.setItem("nivaran_auth_user", JSON.stringify(mockUser));
             router.push("/explore");
@@ -189,12 +195,17 @@ function AuthForm() {
         }
 
         if (data.user) {
+          // Clear any stale previous/guest profile so the new user always enters fresh onboarding data
+          localStorage.removeItem("nivaran_profile");
+          localStorage.removeItem("nivaran_track_progress");
+          localStorage.removeItem("nivaran_all_tracks_progress");
+          localStorage.removeItem("nivaran_prescription");
           localStorage.setItem(
             "nivaran_auth_user",
             JSON.stringify({
               id: data.user.id,
               email: data.user.email,
-              username: username.trim() || "Seeker",
+              username: chosenUsername,
             })
           );
           // New user -> redirect to /explore to pick their track!
@@ -206,7 +217,7 @@ function AuthForm() {
         const mockUser = {
           id: "local-user-" + Date.now(),
           email: email.trim() || "seeker@nivaran.app",
-          username: username.trim() || "Seeker",
+          username: chosenUsername,
         };
         localStorage.setItem("nivaran_auth_user", JSON.stringify(mockUser));
         router.push("/explore");

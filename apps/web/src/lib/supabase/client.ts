@@ -63,6 +63,16 @@ export function isValidUuid(val?: string | null): boolean {
 }
 
 /**
+ * Returns true when a username is empty or an auto-generated guest placeholder ("Seeker" / "Seeker_xxxx").
+ */
+export function isPlaceholderUsername(name?: string | null): boolean {
+  if (!name || typeof name !== "string") return true;
+  const trimmed = name.trim();
+  if (!trimmed) return true;
+  return /^seeker(_[a-f0-9]{4})?$/i.test(trimmed);
+}
+
+/**
  * Strips non-database fields from profile objects before sending to Supabase PostgREST
  * to guarantee compatibility with public.profiles table schema.
  */
