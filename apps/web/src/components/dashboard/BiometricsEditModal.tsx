@@ -136,7 +136,7 @@ export function BiometricsEditModal({
       if (supabase && isSupabaseConfigured() && isValidUuid(currentProfile.id)) {
         const payload = sanitizeProfileForDb(updatedProfile);
         const { error } = await supabase
-          .from("user_profiles")
+          .from("profiles")
           .update(payload)
           .eq("id", currentProfile.id);
 

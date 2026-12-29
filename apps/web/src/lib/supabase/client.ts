@@ -67,10 +67,10 @@ export function sanitizeProfileForDb(profile: Partial<UserProfile>) {
 }
 
 /**
- * Prepares track_progress rows for Supabase upsert
+ * Prepares track_progress rows for Supabase upsert while preserving diagnostic survey columns
  */
 export function sanitizeTrackProgressForDb(progress: Partial<TrackProgress>) {
-  return {
+  const row: Record<string, any> = {
     user_id: progress.user_id,
     track: progress.track,
     current_day: progress.current_day || 1,
@@ -78,4 +78,20 @@ export function sanitizeTrackProgressForDb(progress: Partial<TrackProgress>) {
     shields: progress.shields ?? 1,
     updated_at: new Date().toISOString(),
   };
+
+  if (progress.severity_score !== undefined) {
+    row.severity_score = progress.severity_score;
+  }
+  if (progress.severity_level !== undefined) {
+    row.severity_level = progress.severity_level;
+  }
+  const targetDays = progress.target_days ?? progress.targetDays;
+  if (targetDays !== undefined) {
+    row.target_days = targetDays;
+  }
+  if (progress.survey_responses !== undefined) {
+    row.survey_responses = progress.survey_responses;
+  }
+
+  return row;
 }

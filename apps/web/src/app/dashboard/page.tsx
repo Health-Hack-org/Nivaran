@@ -688,7 +688,7 @@ export default function DashboardPage() {
         try {
           const { data: trkRows } = await supabase
             .from("track_progress")
-            .select("id, track, current_day, streak, shields, updated_at")
+            .select("id, track, current_day, streak, shields, severity_score, severity_level, target_days, survey_responses, updated_at")
             .eq("user_id", activeUserId);
 
           if (trkRows && trkRows.length > 0) {
@@ -700,7 +700,13 @@ export default function DashboardPage() {
                   currentDay: row.current_day || 1,
                   streak: row.streak || 0,
                   shields: row.shields ?? 1,
-                  targetDays: 28,
+                  targetDays: row.target_days || 28,
+                  severityScore:
+                    row.severity_score !== null && row.severity_score !== undefined
+                      ? Number(row.severity_score)
+                      : undefined,
+                  severityLevel: row.severity_level || undefined,
+                  surveyResponses: row.survey_responses || undefined,
                 };
               }
             });
@@ -937,6 +943,7 @@ export default function DashboardPage() {
                   track: activeTrack,
                   day_number: activeDayNumber,
                   tasks_completed: completedIds,
+                  completed_at: localDayDone ? new Date().toISOString() : null,
                 },
                 { onConflict: "user_id,track,day_number" }
               )
@@ -1171,6 +1178,7 @@ export default function DashboardPage() {
                     track: currentTrack,
                     day_number: currentDayNumber,
                     tasks_completed: completedIds,
+                    completed_at: isDayCompleted ? new Date().toISOString() : null,
                   },
                   { onConflict: "user_id,track,day_number" }
                 );
@@ -1184,7 +1192,7 @@ export default function DashboardPage() {
         return next;
       });
     },
-    [profile.id, currentTrack, currentDayNumber, allTracksProgress, targetDays]
+    [profile.id, currentTrack, currentDayNumber, allTracksProgress, targetDays, isDayCompleted]
   );
 
   // Toggles
@@ -1485,7 +1493,11 @@ export default function DashboardPage() {
       localStorage.removeItem("nivaran_prescription");
       localStorage.removeItem("nivaran_all_tracks_progress");
       Object.keys(localStorage).forEach((key) => {
-        if (key.startsWith("nivaran_tasks_") || key.startsWith("nivaran_day_done_")) {
+        if (
+          key.startsWith("nivaran_tasks_") ||
+          key.startsWith("nivaran_day_done_") ||
+          key.startsWith("nivaran_rx_")
+        ) {
           localStorage.removeItem(key);
         }
       });

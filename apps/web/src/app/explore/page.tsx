@@ -436,6 +436,10 @@ function ExploreContent() {
             current_day: 1,
             streak: 0,
             shields: 1,
+            severity_score: diagnosticResult.severityScore,
+            severity_level: diagnosticResult.severityLevel,
+            target_days: diagnosticResult.targetDays,
+            survey_responses: diagnosticResult.surveyResponses,
           });
 
           const { error: trkErr } = await supabase.from("track_progress").upsert(dbTrack, {
