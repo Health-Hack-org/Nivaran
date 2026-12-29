@@ -35,7 +35,31 @@ export interface TrackProgress {
   target_days?: number;
   targetDays?: number;
   survey_responses?: any[];
+  started_date?: string;
+  timezone?: string;
   updated_at?: string;
+}
+
+export interface DailyLogRow {
+  id?: string;
+  user_id: string;
+  track: TrackType;
+  day_number: number;
+  tasks_completed: string[];
+  late_tasks: string[];
+  completed_at: string | null;
+}
+
+export type RelicStage = 'clay' | 'bronze' | 'brass' | 'gold';
+
+export interface UserRelicRow {
+  id: string;
+  user_id: string;
+  track: TrackType;
+  relic_key: string;
+  stage: RelicStage;
+  metadata: Record<string, any>;
+  unlocked_at: string;
 }
 
 export interface DietProtocol {

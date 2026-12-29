@@ -35,75 +35,266 @@ import {
   sanitizeTrackProgressForDb,
 } from "@/lib/supabase/client";
 
-// Fallback prescription if backend is initializing
-const DEFAULT_PRESCRIPTION: PrescriptionResponse = {
-  track: "sm",
-  day_number: 1,
-  phase: 1,
-  phase_name: "Phase 1 · Acute Stabilization",
-  computed_metrics: {
-    bmi: 22.9,
-    bmi_category: "normal",
-    bmr: 1680,
-    tdee: 2310,
-    target_calories: 2050,
-    hydration_liters: 2.5,
-    phase: 1,
-    phase_name: "Phase 1 · Acute Stabilization",
-  },
-  special_mission:
-    "Implement a strict 90-minute morning digital blackout. Do not view any notification or feed before 9:00 AM.",
-  routine_tasks: [
-    "Turn off all non-human push notifications for social media applications",
-    "Switch mobile display color profile to high-contrast Grayscale",
-    "Complete 20-minute morning natural light walk to anchor circadian cortisol rhythm",
-    "Place charging station outside of the bedroom for overnight recovery",
-    "Practice 10-second urge pause: touch a physical object before unlocking device",
-    "Initiate digital sunset: shut down all recreational screens 45 minutes before sleep",
-  ],
-  diet_protocol: {
-    short_summary: "High-protein neuro-stabilization with slow-release complex carbohydrates.",
-    calorie_target: 2050,
-    hydration_liters: 2.5,
-    breakfast: "Oatmeal with roasted almonds, chia seeds & berries (High fiber, steady glucose).",
-    lunch: "2 whole wheat rotis + mixed dal + steamed green vegetable bowl.",
-    dinner: "Light vegetable soup + grilled paneer or organic tofu.",
-    avoid_list: [
-      "Ultra-processed packaged snacks and refined flour (maida)",
-      "Sugary sodas, energy drinks, and artificial syrups",
-      "Heavy caffeine after 2:00 PM",
+// Track-specific fallback prescriptions if backend is initializing or unreachable
+const TRACK_FALLBACK_CONTENT: Record<
+  TrackType,
+  Pick<
+    PrescriptionResponse,
+    "special_mission" | "routine_tasks" | "diet_protocol" | "exercise_protocol" | "mental_protocol" | "why_this_works"
+  >
+> = {
+  sm: {
+    special_mission:
+      "Implement a strict 90-minute morning digital blackout. Do not view any notification or feed before 9:00 AM.",
+    routine_tasks: [
+      "Turn off all non-human push notifications for social media applications",
+      "Switch mobile display color profile to high-contrast Grayscale",
+      "Complete 20-minute morning natural light walk to anchor circadian cortisol rhythm",
+      "Place charging station outside of the bedroom for overnight recovery",
+      "Practice 10-second urge pause: touch a physical object before unlocking device",
+      "Initiate digital sunset: shut down all recreational screens 45 minutes before sleep",
     ],
-    clinical_rationale:
-      "Prevents reactive hypoglycemia dips that trigger impulsive dopamine-seeking craving loops.",
+    diet_protocol: {
+      short_summary: "High-protein neuro-stabilization with slow-release complex carbohydrates.",
+      calorie_target: 2050,
+      hydration_liters: 2.5,
+      breakfast: "Oatmeal with roasted almonds, chia seeds & berries (High fiber, steady glucose).",
+      lunch: "2 whole wheat rotis + mixed dal + steamed green vegetable bowl.",
+      dinner: "Light vegetable soup + grilled paneer or organic tofu.",
+      avoid_list: [
+        "Ultra-processed packaged snacks and refined flour (maida)",
+        "Sugary sodas, energy drinks, and artificial syrups",
+        "Heavy caffeine after 2:00 PM",
+      ],
+      clinical_rationale:
+        "Prevents reactive hypoglycemia dips that trigger impulsive dopamine-seeking craving loops.",
+    },
+    exercise_protocol: {
+      summary: "25 minutes of steady-state aerobic Zone 2 nasal breathing walking.",
+      duration_mins: 25,
+      intensity: "low_impact",
+      routines: [
+        {
+          title: "Posture Reset & Hip Flexor Decompression",
+          url: "https://www.youtube.com/watch?v=g_tea8ZNk5A",
+        },
+        {
+          title: "Zone 2 Low-Impact Brisk Walking",
+          url: "https://www.youtube.com/watch?v=enYITYwvPAQ",
+        },
+      ],
+      safety_note: "Keep breathing strictly nasal; heart rate under 125 bpm to avoid acute sympathetic stress.",
+    },
+    mental_protocol: {
+      summary: "10 minutes of box-breathing and non-visual audio therapy.",
+      duration_mins: 10,
+      mindfulness_tip: "Observe cravings as physical sensations in the chest without reacting.",
+      meditation_url: "https://www.youtube.com/watch?v=inpok4MKVLM",
+      music_type: "Binaural Dopamine Restoration (432Hz)",
+      music_url: "https://www.youtube.com/watch?v=1ZYbU82GVz4",
+      lifestyle_tip: "Initiate digital sunset at 9:00 PM. No blue light in the final hour before bed.",
+    },
+    why_this_works:
+      "Early recovery requires reducing neurochemical volatility. Stabilizing blood sugar and capping cardio intensity prevents the adrenal surges that trigger compulsive relapses.",
   },
-  exercise_protocol: {
-    summary: "25 minutes of steady-state aerobic Zone 2 nasal breathing walking.",
-    duration_mins: 25,
-    intensity: "low_impact",
-    routines: [
-      {
-        title: "Posture Reset & Hip Flexor Decompression",
-        url: "https://www.youtube.com/watch?v=g_tea8ZNk5A",
-      },
-      {
-        title: "Zone 2 Low-Impact Brisk Walking",
-        url: "https://www.youtube.com/watch?v=enYITYwvPAQ",
-      },
+  sa: {
+    special_mission:
+      "Replace every smoking or drinking cue today with 200ml of cold water and 3 slow physiological sighs (double inhale, long exhale).",
+    routine_tasks: [
+      "Drink 500ml water with electrolytes within 15 minutes of waking to support detoxification",
+      "Keep cold water, cloves, cinnamon sticks, or sugar-free mints within immediate reach",
+      "Complete 25 minutes of brisk nasal-breathing walking to clear lungs and steady mood",
+      "Remove lighters, ashtrays, and alcohol bottles from immediate living spaces",
+      "Replace the usual post-meal habit cue with a 10-minute walk outdoors",
+      "Practice 10 minutes of 4-7-8 breathwork during your highest evening craving window",
     ],
-    safety_note: "Keep breathing strictly nasal; heart rate under 125 bpm to avoid acute sympathetic stress.",
+    diet_protocol: {
+      short_summary: "Antioxidant-rich pulmonary and hepatic recovery nutrition.",
+      calorie_target: 2050,
+      hydration_liters: 2.9,
+      breakfast: "Warm oats with flaxseeds, berries, and citrus fruit (vitamin C support).",
+      lunch: "2 whole wheat rotis + moong dal + leafy greens and carrot-cucumber salad.",
+      dinner: "Light lentil-vegetable soup + grilled paneer or tofu with turmeric.",
+      avoid_list: [
+        "Alcohol, nicotine products, and trigger social-pairing drinks",
+        "Excess caffeine which amplifies withdrawal jitteriness",
+        "Deep-fried, heavy greasy foods late at night",
+      ],
+      clinical_rationale:
+        "Extra hydration and vitamin C accelerate clearance while steady glucose blunts acute withdrawal irritability.",
+    },
+    exercise_protocol: {
+      summary: "25 minutes of low-impact aerobic walking to promote pulmonary recovery.",
+      duration_mins: 25,
+      intensity: "low_impact",
+      routines: [
+        {
+          title: "Zone 2 Low-Impact Brisk Walking",
+          url: "https://www.youtube.com/watch?v=enYITYwvPAQ",
+        },
+        {
+          title: "Box Breathing & Lung Reset",
+          url: "https://www.youtube.com/watch?v=tEmt1Znux58",
+        },
+      ],
+      safety_note: "Prioritize smooth nasal breathing; stop immediately if you feel dizzy or short of breath.",
+    },
+    mental_protocol: {
+      summary: "10 minutes of urge-surfing breathwork and autonomic calming audio.",
+      duration_mins: 10,
+      mindfulness_tip: "Craving waves peak and fade within 3 minutes—surf the sensation without acting on it.",
+      meditation_url: "https://www.youtube.com/watch?v=6p_yaNFSYao",
+      music_type: "Binaural 432Hz Calm Mind Recovery",
+      music_url: "https://www.youtube.com/watch?v=1ZYbU82GVz4",
+      lifestyle_tip: "Change your post-meal routine location today to break automatic craving associations.",
+    },
+    why_this_works:
+      "Combining extra fluid clearance with oral substitution and slow exhalation activates the parasympathetic nervous system, blunting acute nicotine and alcohol craving spikes.",
   },
-  mental_protocol: {
-    summary: "10 minutes of box-breathing and non-visual audio therapy.",
-    duration_mins: 10,
-    mindfulness_tip: "Observe cravings as physical sensations in the chest without reacting.",
-    meditation_url: "https://www.youtube.com/watch?v=inpok4MKVLM",
-    music_type: "Binaural Dopamine Restoration (432Hz)",
-    music_url: "https://www.youtube.com/watch?v=1ZYbU82GVz4",
-    lifestyle_tip: "Initiate digital sunset at 9:00 PM. No blue light in the final hour before bed.",
+  gm: {
+    special_mission:
+      "Unplug controllers or close gaming launchers for a strict 90-minute focus block, then reward yourself with a 20-minute outdoor walk.",
+    routine_tasks: [
+      "Drink 500ml water immediately after waking before launching any console or PC",
+      "Uninstall or sign out of your highest-compulsion game launcher during work hours",
+      "Complete 25 minutes of posture decompression and Zone 2 brisk walking",
+      "Replace one habitual gaming session with an offline skill or hands-on hobby",
+      "Use a 25/5 focus timer and step away from the desk during every break",
+      "Power down gaming hardware at least 60 minutes before sleep",
+    ],
+    diet_protocol: {
+      short_summary: "Sustained executive-focus nutrition without energy crashes.",
+      calorie_target: 2050,
+      hydration_liters: 2.5,
+      breakfast: "High-protein oatmeal with roasted almonds, walnuts, and banana.",
+      lunch: "Whole grain rice or rotis + rajma/dal + steamed broccoli and spinach.",
+      dinner: "Balanced vegetable khichdi or soup with tofu/paneer and healthy fats.",
+      avoid_list: [
+        "Sugary energy drinks and high-caffeine gaming sodas",
+        "Chips, instant noodles, and salty ultra-processed desk snacks",
+        "Heavy refined-carb meals that cause afternoon crash-gaming",
+      ],
+      clinical_rationale:
+        "Stable glucose and omega-rich fats support prefrontal cortex focus so real-world tasks feel rewarding again.",
+    },
+    exercise_protocol: {
+      summary: "25 minutes of spine decompression and outdoor Zone 2 walking.",
+      duration_mins: 25,
+      intensity: "low_impact",
+      routines: [
+        {
+          title: "Posture Reset & Hip Flexor Decompression",
+          url: "https://www.youtube.com/watch?v=g_tea8ZNk5A",
+        },
+        {
+          title: "Zone 2 Low-Impact Brisk Walking",
+          url: "https://www.youtube.com/watch?v=enYITYwvPAQ",
+        },
+      ],
+      safety_note: "Stretch wrists, shoulders, and neck gently every hour away from the chair.",
+    },
+    mental_protocol: {
+      summary: "12 minutes of non-visual decompression audio and eye-horizon rest.",
+      duration_mins: 12,
+      mindfulness_tip: "Notice restlessness after stopping a session as temporary dopamine recalibration.",
+      meditation_url: "https://www.youtube.com/watch?v=inpok4MKVLM",
+      music_type: "Calm Focus Lo-Fi & Ambient Recovery",
+      music_url: "https://www.youtube.com/watch?v=jfKfPfyJRdk",
+      lifestyle_tip: "Keep controllers and headsets stored out of sight in a drawer after your session.",
+    },
+    why_this_works:
+      "Reducing hyper-stimulating reward loops alongside spinal mobility and sustained physical effort restores baseline dopamine sensitivity and real-world motivation.",
   },
-  why_this_works:
-    "Early recovery requires reducing neurochemical volatility. Stabilizing blood sugar and capping cardio intensity prevents the adrenal surges that trigger compulsive relapses.",
+  jf: {
+    special_mission:
+      "Clear ultra-processed trigger snacks from arm's reach and drink 300ml of water 15 minutes before every main meal today.",
+    routine_tasks: [
+      "Hydration Anchor: Drink 300ml of water 15 minutes before breakfast, lunch, and dinner",
+      "Pantry Defense: Move chips, sweets, and packaged snacks out of immediate sight and desk reach",
+      "Glycemic Shield: Pair every carb source today with high-fiber vegetables and lean protein",
+      "Post-Meal Walk: Take a gentle 15–20 minute walk after lunch or dinner to flatten glucose spikes",
+      "Sugar-Free Beverages: Replace sodas, sweet juices, and energy drinks with water or herbal tea",
+      "Mindful Eating & Kitchen Curfew: Chew slowly without distractions and close the kitchen 2 hours before sleep",
+    ],
+    diet_protocol: {
+      short_summary: "High-satiety whole-food nutrition for blood glucose stability.",
+      calorie_target: 1950,
+      hydration_liters: 2.5,
+      breakfast: "Vegetable besan chilla or oatmeal with chia seeds, almonds, and berries.",
+      lunch: "2 whole wheat rotis + thick dal/chole + large fiber-rich salad and steamed greens.",
+      dinner: "Warm vegetable soup + grilled paneer, tofu, or sprouted lentils (light & early).",
+      avoid_list: [
+        "Ultra-processed packaged snacks, chips, and refined flour (maida)",
+        "Sugary sodas, packaged fruit juices, and artificial syrups",
+        "Late-night desserts and impulsive food-delivery orders",
+      ],
+      clinical_rationale:
+        "High fiber and protein blunt post-meal glucose crashes that trigger sudden cravings for sugar and junk food.",
+    },
+    exercise_protocol: {
+      summary: "20–25 minutes of gentle post-meal walking to improve insulin sensitivity.",
+      duration_mins: 25,
+      intensity: "low_impact",
+      routines: [
+        {
+          title: "Zone 2 Low-Impact Brisk Walking",
+          url: "https://www.youtube.com/watch?v=enYITYwvPAQ",
+        },
+        {
+          title: "Posture Reset & Hip Flexor Decompression",
+          url: "https://www.youtube.com/watch?v=g_tea8ZNk5A",
+        },
+      ],
+      safety_note: "Keep pace conversational after meals; avoid intense jumping or straining right after eating.",
+    },
+    mental_protocol: {
+      summary: "10 minutes of mindful urge-surfing breathwork to separate physical hunger from cravings.",
+      duration_mins: 10,
+      mindfulness_tip: "When a sweet or junk craving hits, drink a glass of water, pause 10 minutes, and check if it's real hunger or stress.",
+      meditation_url: "https://www.youtube.com/watch?v=6p_yaNFSYao",
+      music_type: "Binaural 432Hz Calm Mind Recovery",
+      music_url: "https://www.youtube.com/watch?v=1ZYbU82GVz4",
+      lifestyle_tip: "Keep sliced cucumber, carrots, or roasted almonds prepped as easy whole-food backups.",
+    },
+    why_this_works:
+      "Preventing sharp blood-sugar spikes and crashes reduces reactive hunger hormones while mindful pauses weaken automatic stress-eating loops.",
+  },
 };
+
+function getFallbackPrescription(track: TrackType, day: number = 1): PrescriptionResponse {
+  const safeTrack: TrackType = ["sm", "sa", "gm", "jf"].includes(track) ? track : "sm";
+  const content = TRACK_FALLBACK_CONTENT[safeTrack];
+  const phase = day <= 7 ? 1 : day <= 21 ? 2 : day <= 60 ? 3 : 4;
+  const phaseName =
+    phase === 1
+      ? "Phase 1 · Acute Stabilization"
+      : phase === 2
+      ? "Phase 2 · Dopamine Rewiring"
+      : phase === 3
+      ? "Phase 3 · Stress Inoculation"
+      : "Phase 4 · Neuroplastic Maintenance";
+
+  return {
+    track: safeTrack,
+    day_number: day,
+    phase,
+    phase_name: phaseName,
+    computed_metrics: {
+      bmi: 22.9,
+      bmi_category: "normal",
+      bmr: 1680,
+      tdee: 2310,
+      target_calories: content.diet_protocol.calorie_target,
+      hydration_liters: content.diet_protocol.hydration_liters,
+      phase,
+      phase_name: phaseName,
+    },
+    ...content,
+  };
+}
+
+// Legacy alias kept for reference checks
+const DEFAULT_PRESCRIPTION: PrescriptionResponse = getFallbackPrescription("sm", 1);
 
 const DEFAULT_PROFILE: UserProfile = {
   id: "local-user-default",
@@ -304,18 +495,23 @@ function persistTaskStateToStorage(
 
 /**
  * Checks whether a prescription contains placeholder default fallback tasks
+ * (including any previously poisoned cross-track cache where `sm` defaults leaked into another track).
  */
 function isDefaultFallbackTasks(rx: PrescriptionResponse | null | undefined): boolean {
   if (!rx) return true;
   if (!Array.isArray(rx.routine_tasks) || rx.routine_tasks.length === 0) return true;
-  if (
-    rx.track === "sm" &&
-    Number(rx.day_number) === 1 &&
-    rx.special_mission === DEFAULT_PRESCRIPTION.special_mission &&
-    rx.routine_tasks[0] === DEFAULT_PRESCRIPTION.routine_tasks[0] &&
-    rx.routine_tasks[1] === DEFAULT_PRESCRIPTION.routine_tasks[1]
-  ) {
-    return true;
+
+  // Detect any track's static fallback content OR legacy `sm` fallback leaked onto another track
+  const tracks: TrackType[] = ["sm", "sa", "gm", "jf"];
+  for (const t of tracks) {
+    const content = TRACK_FALLBACK_CONTENT[t];
+    if (
+      rx.special_mission === content.special_mission &&
+      rx.routine_tasks[0] === content.routine_tasks[0] &&
+      rx.routine_tasks[1] === content.routine_tasks[1]
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -402,6 +598,8 @@ interface DashboardTrackProgress {
   severityScore?: number;
   severityLevel?: "minor" | "moderate" | "severe";
   surveyResponses?: any[];
+  startedDate?: string;
+  timezone?: string;
 }
 
 export default function DashboardPage() {
@@ -488,11 +686,13 @@ export default function DashboardPage() {
     if (typeof window !== "undefined") {
       try {
         const savedProfile = localStorage.getItem("nivaran_profile");
-        const activeTrack = (savedProfile ? JSON.parse(savedProfile).active_track : null) || "sm";
+        const activeTrack: TrackType =
+          (savedProfile ? JSON.parse(savedProfile).active_track : null) || "sm";
         const savedProgress = localStorage.getItem("nivaran_track_progress");
         const activeDay = (savedProgress ? JSON.parse(savedProgress).current_day : null) || 1;
         const cached = getValidCachedPrescription(null, activeTrack, activeDay);
         if (cached) return cached;
+        return getFallbackPrescription(activeTrack, activeDay);
       } catch {}
     }
     return DEFAULT_PRESCRIPTION;
@@ -509,6 +709,8 @@ export default function DashboardPage() {
     day: 1,
     isAiGenerated: false,
   });
+  const lateTasksRef = React.useRef<string[]>([]);
+  const completedAtRef = React.useRef<string | null>(null);
 
   const setGuardedPrescription = useCallback(
     (
@@ -688,7 +890,7 @@ export default function DashboardPage() {
         try {
           const { data: trkRows } = await supabase
             .from("track_progress")
-            .select("id, track, current_day, streak, shields, severity_score, severity_level, target_days, survey_responses, updated_at")
+            .select("id, track, current_day, streak, shields, severity_score, severity_level, target_days, survey_responses, started_date, timezone, updated_at")
             .eq("user_id", activeUserId);
 
           if (trkRows && trkRows.length > 0) {
@@ -707,6 +909,8 @@ export default function DashboardPage() {
                       : undefined,
                   severityLevel: row.severity_level || undefined,
                   surveyResponses: row.survey_responses || undefined,
+                  startedDate: row.started_date || undefined,
+                  timezone: row.timezone || undefined,
                 };
               }
             });
@@ -887,14 +1091,9 @@ export default function DashboardPage() {
           }
         } catch (genErr) {
           console.warn("Generate prescription fallback:", genErr);
-          const fallbackRx: PrescriptionResponse = {
-            ...DEFAULT_PRESCRIPTION,
-            track: activeTrack,
-            day_number: activeDayNumber,
-          };
+          const fallbackRx = getFallbackPrescription(activeTrack, activeDayNumber);
           if (isSubscribed) {
-            setGuardedPrescription(fallbackRx);
-            persistPrescriptionToStorage(activeUserId, fallbackRx);
+            setGuardedPrescription(fallbackRx, true);
           }
         } finally {
           if (isSubscribed) {
@@ -918,7 +1117,7 @@ export default function DashboardPage() {
         try {
           const { data: logRow } = await supabase
             .from("daily_logs")
-            .select("*")
+            .select("tasks_completed, late_tasks, completed_at")
             .eq("user_id", activeUserId)
             .eq("track", activeTrack)
             .eq("day_number", activeDayNumber)
@@ -926,6 +1125,8 @@ export default function DashboardPage() {
 
           if (logRow && isSubscribed) {
             const remoteState = restoreTaskStateFromCompletedIds(logRow.tasks_completed);
+            lateTasksRef.current = Array.isArray(logRow.late_tasks) ? logRow.late_tasks : [];
+            completedAtRef.current = logRow.completed_at || null;
             const isRemoteDone = Boolean(logRow.completed_at);
             const mergedState = mergeTaskStates(localTaskState, remoteState);
             const mergedDone = localDayDone || isRemoteDone;
@@ -935,6 +1136,8 @@ export default function DashboardPage() {
           } else if (localTaskState && isSubscribed) {
             // Local state has completed tasks not yet in Supabase - sync to cloud in background
             const completedIds = getCompletedTaskIds(localTaskState);
+            lateTasksRef.current = [];
+            completedAtRef.current = localDayDone ? new Date().toISOString() : null;
             supabase
               .from("daily_logs")
               .upsert(
@@ -943,7 +1146,8 @@ export default function DashboardPage() {
                   track: activeTrack,
                   day_number: activeDayNumber,
                   tasks_completed: completedIds,
-                  completed_at: localDayDone ? new Date().toISOString() : null,
+                  late_tasks: [],
+                  completed_at: completedAtRef.current,
                 },
                 { onConflict: "user_id,track,day_number" }
               )
@@ -1100,13 +1304,11 @@ export default function DashboardPage() {
       console.warn("Using local fallback prescription:", err);
       if (activeReqRef.current === reqId) {
         setGuardedPrescription((prev) => {
-          if (!isDefaultFallbackTasks(prev)) return prev;
-          return {
-            ...DEFAULT_PRESCRIPTION,
-            track,
-            day_number: day,
-          };
-        });
+          if (prev.track === track && Number(prev.day_number) === Number(day) && !isDefaultFallbackTasks(prev)) {
+            return prev;
+          }
+          return getFallbackPrescription(track, day);
+        }, true);
       }
     } finally {
       if (activeReqRef.current === reqId) {
@@ -1178,7 +1380,8 @@ export default function DashboardPage() {
                     track: currentTrack,
                     day_number: currentDayNumber,
                     tasks_completed: completedIds,
-                    completed_at: isDayCompleted ? new Date().toISOString() : null,
+                    late_tasks: lateTasksRef.current,
+                    completed_at: isDayCompleted ? completedAtRef.current : null,
                   },
                   { onConflict: "user_id,track,day_number" }
                 );
@@ -1288,7 +1491,7 @@ export default function DashboardPage() {
         // Restore task states from daily_logs for newly selected track
         const { data: logRow } = await supabase
           .from("daily_logs")
-          .select("*")
+          .select("tasks_completed, late_tasks, completed_at")
           .eq("user_id", profile.id)
           .eq("track", track)
           .eq("day_number", day)
@@ -1296,11 +1499,16 @@ export default function DashboardPage() {
 
         if (logRow) {
           const remoteState = restoreTaskStateFromCompletedIds(logRow.tasks_completed);
+          lateTasksRef.current = Array.isArray(logRow.late_tasks) ? logRow.late_tasks : [];
+          completedAtRef.current = logRow.completed_at || null;
           const merged = mergeTaskStates(savedForTrack, remoteState);
           const done = isTrackDayDone || Boolean(logRow.completed_at);
           setTaskState(merged);
           setIsDayCompleted(done);
           persistTaskStateToStorage(profile.id, track, day, merged, done);
+        } else {
+          lateTasksRef.current = [];
+          completedAtRef.current = null;
         }
       } catch (e) {
         console.warn("Track switch sync error:", e);
@@ -1362,6 +1570,7 @@ export default function DashboardPage() {
             track: currentTrack,
             day_number: currentDayNumber,
             tasks_completed: completedIds,
+            late_tasks: lateTasksRef.current,
             completed_at: nowIso,
           },
           { onConflict: "user_id,track,day_number" }
@@ -1378,6 +1587,8 @@ export default function DashboardPage() {
             severity_score: activeProgress.severityScore,
             severity_level: activeProgress.severityLevel,
             survey_responses: activeProgress.surveyResponses,
+            started_date: activeProgress.startedDate,
+            timezone: activeProgress.timezone,
             updated_at: nowIso,
           }),
           { onConflict: "user_id,track" }
@@ -1455,6 +1666,8 @@ export default function DashboardPage() {
       day: nextDay,
       isAiGenerated: !isDefaultFallbackTasks(nextPrescription),
     };
+    lateTasksRef.current = [];
+    completedAtRef.current = null;
     setIsDayCompleted(false);
     setAdvancingDay(false);
     setTaskState(resetTasks);

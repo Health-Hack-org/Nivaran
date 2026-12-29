@@ -251,7 +251,7 @@ function AuthForm() {
         <p className="text-[13px] text-[#66350F] dark:text-[#D8AA80] opacity-85 mb-5">
           {activeTab === "login"
             ? "Welcome back. Re-enter your healing space."
-            : "Begin your personalized 28-day neuro-recovery journey."}
+            : "Begin your personalized neuro-recovery journey."}
         </p>
 
         {/* Auth Tabs */}

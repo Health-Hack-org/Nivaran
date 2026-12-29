@@ -31,6 +31,7 @@ import {
   isSupabaseConfigured,
   sanitizeProfileForDb,
   sanitizeTrackProgressForDb,
+  getLocalDateString,
   isValidUuid,
 } from "@/lib/supabase/client";
 import {
@@ -395,6 +396,9 @@ function ExploreContent() {
         medical_notes: "",
       };
 
+      const userTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
+      const startedDate = getLocalDateString(userTimezone);
+
       const progressData: TrackProgress = {
         id: "tp-" + Date.now(),
         user_id: userId,
@@ -406,6 +410,8 @@ function ExploreContent() {
         severity_level: diagnosticResult.severityLevel,
         target_days: diagnosticResult.targetDays,
         survey_responses: diagnosticResult.surveyResponses,
+        started_date: startedDate,
+        timezone: userTimezone,
         updated_at: new Date().toISOString(),
       };
 
@@ -440,6 +446,8 @@ function ExploreContent() {
             severity_level: diagnosticResult.severityLevel,
             target_days: diagnosticResult.targetDays,
             survey_responses: diagnosticResult.surveyResponses,
+            started_date: startedDate,
+            timezone: userTimezone,
           });
 
           const { error: trkErr } = await supabase.from("track_progress").upsert(dbTrack, {
@@ -522,9 +530,11 @@ function ExploreContent() {
         survey_responses: diagnosticResult.surveyResponses,
       };
 
+      let generatedRx: any = null;
       try {
         const rx = await generatePrescription(prescriptionPayload);
-        if (rx) {
+        if (rx && rx.track === selectedTrack) {
+          generatedRx = rx;
           localStorage.setItem("nivaran_prescription", JSON.stringify(rx));
           localStorage.setItem(`nivaran_prescription_${selectedTrack}`, JSON.stringify(rx));
           localStorage.setItem(`nivaran_rx_${userId}_${selectedTrack}_day_1`, JSON.stringify(rx));
@@ -533,27 +543,33 @@ function ExploreContent() {
         }
       } catch (apiErr) {
         console.warn("Prescription fallback:", apiErr);
+        // Clear stale cached prescription if it belonged to a different track
+        try {
+          const prevRaw = localStorage.getItem("nivaran_prescription");
+          if (prevRaw) {
+            const prev = JSON.parse(prevRaw);
+            if (prev?.track !== selectedTrack) {
+              localStorage.removeItem("nivaran_prescription");
+            }
+          }
+        } catch {}
       }
 
-      // Extra safety: save to daily_prescriptions directly if user is authenticated
-      if (supabase && isSupabaseConfigured() && activeUser?.id && isValidUuid(activeUser.id)) {
+      // Extra safety: save freshly generated prescription to daily_prescriptions only when it matches selectedTrack
+      if (generatedRx && supabase && isSupabaseConfigured() && activeUser?.id && isValidUuid(activeUser.id)) {
         try {
-          const rxRaw = localStorage.getItem("nivaran_prescription");
-          if (rxRaw) {
-            const parsedRx = JSON.parse(rxRaw);
-            await supabase.from("daily_prescriptions").upsert({
-              user_id: activeUser.id,
-              track: selectedTrack,
-              day_number: 1,
-              phase: parsedRx.phase || 1,
-              special_mission: parsedRx.special_mission,
-              routine_tasks: parsedRx.routine_tasks || [],
-              diet_protocol: parsedRx.diet_protocol,
-              exercise_protocol: parsedRx.exercise_protocol,
-              mental_protocol: parsedRx.mental_protocol,
-              why_this_works: parsedRx.why_this_works,
-            }, { onConflict: "user_id,track,day_number" });
-          }
+          await supabase.from("daily_prescriptions").upsert({
+            user_id: activeUser.id,
+            track: selectedTrack,
+            day_number: 1,
+            phase: generatedRx.phase || 1,
+            special_mission: generatedRx.special_mission,
+            routine_tasks: generatedRx.routine_tasks || [],
+            diet_protocol: generatedRx.diet_protocol,
+            exercise_protocol: generatedRx.exercise_protocol,
+            mental_protocol: generatedRx.mental_protocol,
+            why_this_works: generatedRx.why_this_works,
+          }, { onConflict: "user_id,track,day_number" });
         } catch (dbRxErr) {
           console.warn("Supabase direct rx upsert:", dbRxErr);
         }
@@ -811,7 +827,7 @@ function ExploreContent() {
                   <span>📈</span> 4-Phase Roadmap
                 </span>
                 <p className="text-xs text-[#6E5D52] leading-relaxed">
-                  Progress through Acute Stabilization (Days 1–7), Dopamine Rewiring (Days 8–14), Stress Inoculation (Days 15–21), and Neuroplastic Identity (Days 22–28).
+                  Progress through Acute Stabilization, Dopamine Rewiring, Stress Inoculation, and Neuroplastic Identity — dynamically scaled to 21, 35, or 54 days from your assessment.
                 </p>
               </div>
             </div>
@@ -843,7 +859,7 @@ function ExploreContent() {
                         <Icon className="w-5 h-5" />
                       </div>
                       <span className="text-[11px] font-bold text-[#8C6A4F] px-2.5 py-0.5 rounded-full bg-[#F0ECE7]">
-                        28 Days
+                        21–54 Days
                       </span>
                     </div>
 

@@ -1,6 +1,29 @@
 import { createBrowserClient } from "@supabase/ssr";
 import { SupabaseClient } from "@supabase/supabase-js";
-import { UserProfile, TrackProgress } from "@/types";
+import { UserProfile, TrackProgress, DailyLogRow, UserRelicRow } from "@/types";
+
+export type { DailyLogRow, UserRelicRow };
+
+/**
+ * Returns the user's current local calendar date formatted as YYYY-MM-DD in the given IANA timezone.
+ */
+export function getLocalDateString(timeZone?: string): string {
+  const tz = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+  } catch {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+}
 
 let clientInstance: SupabaseClient | null = null;
 
@@ -67,7 +90,7 @@ export function sanitizeProfileForDb(profile: Partial<UserProfile>) {
 }
 
 /**
- * Prepares track_progress rows for Supabase upsert while preserving diagnostic survey columns
+ * Prepares track_progress rows for Supabase upsert while preserving diagnostic survey and calendar-lock columns
  */
 export function sanitizeTrackProgressForDb(progress: Partial<TrackProgress>) {
   const row: Record<string, any> = {
@@ -91,6 +114,12 @@ export function sanitizeTrackProgressForDb(progress: Partial<TrackProgress>) {
   }
   if (progress.survey_responses !== undefined) {
     row.survey_responses = progress.survey_responses;
+  }
+  if (progress.started_date !== undefined) {
+    row.started_date = progress.started_date;
+  }
+  if (progress.timezone !== undefined) {
+    row.timezone = progress.timezone;
   }
 
   return row;
