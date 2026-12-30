@@ -25,7 +25,7 @@ export default function LandingPage() {
         {/* Action Buttons: Balanced Primary & Secondary CTAs */}
         <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mt-6">
           <Link
-            href="/auth?tab=login"
+            href="/auth"
             className="flex items-center justify-center gap-2 transition-all hover:scale-[1.02] active:scale-95 shadow-md"
             style={{
               backgroundColor: "#8C6A4F",
