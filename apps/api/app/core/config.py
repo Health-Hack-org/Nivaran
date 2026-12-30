@@ -12,7 +12,18 @@ class Settings(BaseSettings):
     SUPABASE_URL: str = ""
     SUPABASE_SERVICE_ROLE_KEY: str = ""
     GEMINI_API_KEY: str = ""
+    ADMIN_EMAILS: str = ""
     CORS_ORIGINS: List[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+
+    def get_admin_emails_set(self) -> set[str]:
+        """Parses comma-separated ADMIN_EMAILS into a lowercase trimmed whitelist set."""
+        if not self.ADMIN_EMAILS:
+            return set()
+        return {
+            email.strip().lower()
+            for email in self.ADMIN_EMAILS.split(",")
+            if email.strip()
+        }
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

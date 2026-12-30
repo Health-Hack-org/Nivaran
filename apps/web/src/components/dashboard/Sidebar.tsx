@@ -14,9 +14,11 @@ import {
   RefreshCw,
   AlertTriangle,
   BookOpen,
+  ShieldCheck,
 } from "lucide-react";
 import { UserProfile, TrackType, PrescriptionResponse, BiometricInput } from "@/types";
 import { generatePrescription } from "@/lib/api";
+import { checkAdminStatus } from "@/lib/api/admin";
 import { getSupabaseBrowserClient, isSupabaseConfigured, sanitizeProfileForDb, isValidUuid } from "@/lib/supabase/client";
 
 interface SidebarProps {
@@ -89,6 +91,22 @@ export function Sidebar({
   const [diet, setDiet] = useState(profile.dietary_preference || "vegetarian");
   const [flags, setFlags] = useState<string[]>(profile.medical_flags || []);
   const [isSaving, setIsSaving] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  // Check admin whitelist once when a signed-in Supabase user loads the sidebar
+  useEffect(() => {
+    let active = true;
+    if (!isValidUuid(profile.id)) {
+      setIsAdmin(false);
+      return;
+    }
+    checkAdminStatus().then((res) => {
+      if (active) setIsAdmin(res.is_admin);
+    });
+    return () => {
+      active = false;
+    };
+  }, [profile.id]);
 
   // Sync state if profile prop changes
   useEffect(() => {
@@ -323,6 +341,18 @@ export function Sidebar({
                 <BookOpen className="w-3.5 h-3.5 text-[#8C6A4F]" />
                 <span>📖 About Us & Protocols</span>
               </Link>
+
+              {/* Subtle Conditional Admin Console Link (rendered ONLY when is_admin === true) */}
+              {isAdmin && (
+                <Link
+                  href="/admin"
+                  onClick={onClose}
+                  className="w-full py-2 px-4 rounded-xl text-xs font-semibold text-[#6E5D52] hover:text-[#2D221A] bg-transparent hover:bg-[#F0ECE7] border border-dashed border-[#8C6A4F]/35 transition-colors flex items-center justify-center gap-2 cursor-pointer text-decoration-none dark:text-[#C5B4A5] dark:hover:text-[#FAF6F0] dark:hover:bg-white/5 dark:border-[#E2BA91]/30"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#8C6A4F] dark:text-[#E2BA91]" />
+                  <span>Admin Console</span>
+                </Link>
+              )}
             </div>
           ) : (
             /* ======================================================== */
