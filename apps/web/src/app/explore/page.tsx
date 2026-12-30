@@ -45,6 +45,7 @@ import { generatePrescription } from "@/lib/api";
 import Stepper, { Step } from "@/components/ui/Stepper";
 import SpecularButton from "@/components/ui/SpecularButton";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import { ProcessStepper } from "@/components/ui/process-stepper-line-art";
 
 const navLinks = [
   { id: "about", label: "About" },
@@ -704,7 +705,7 @@ function ExploreContent() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#F8F7F4] text-[#2D221A] font-sans selection:bg-[#8C6A4F]/20 selection:text-[#8C6A4F] pt-20 sm:pt-24 pb-16 relative isolate overflow-x-hidden" suppressHydrationWarning>
+    <div className="min-h-screen bg-[#F8F7F4] text-[#2D221A] font-sans selection:bg-[#8C6A4F]/20 selection:text-[#8C6A4F] pt-20 sm:pt-24 pb-16 relative isolate overflow-x-clip" suppressHydrationWarning>
       {/* Background Ambient Mandala (Locked in background layer, zero overlap with cards or text) */}
       <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden" aria-hidden="true">
         <svg
@@ -1026,6 +1027,18 @@ function ExploreContent() {
               </ul>
             </div>
           </div>
+        </section>
+
+        {/* 4.5 HOW NIVARAN WORKS (Scroll-Driven Sideways Process Stepper) */}
+        <section
+          id="how-it-works"
+          className="relative z-10 w-full rounded-2xl border border-[#EAE5DE] dark:border-white/10 bg-[#F7F8F3] dark:bg-[#161310] scroll-mt-20"
+        >
+          <ProcessStepper
+            stickyTop={64}
+            stickyTopMobile={104}
+            className="rounded-2xl"
+          />
         </section>
 
         {/* 5. BOTTOM CTA */}
