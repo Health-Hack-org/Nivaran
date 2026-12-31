@@ -18,6 +18,7 @@ import {
   ArrowRight,
   CheckCircle2,
   AlertTriangle,
+  RotateCcw,
   X,
   Compass,
   Lock,
@@ -53,6 +54,170 @@ const navLinks = [
   { id: "science", label: "Science" },
   { id: "safety", label: "Safety" },
 ];
+
+const ALL_EXPLORE_TRACKS: TrackType[] = ["sm", "sa", "gm", "jf"];
+
+interface SavedTrackDiagnostic {
+  currentDay: number;
+  streak: number;
+  shields: number;
+  targetDays?: number;
+  severityScore?: number;
+  severityLevel?: "minor" | "moderate" | "severe";
+  surveyResponses?: any[];
+  startedDate?: string;
+  timezone?: string;
+  hasCompletedSurvey: boolean;
+}
+
+function getExploreSurveyKey(userId: string | null | undefined, track: TrackType): string {
+  return `nivaran_survey_${userId || "guest"}_${track}`;
+}
+
+function readSavedSurveyFromStorage(
+  userId: string | null | undefined,
+  track: TrackType
+): { answers: Record<number, number>; completed: boolean; result: DiagnosticResult | null } | null {
+  if (typeof window === "undefined") return null;
+  const candidateKeys = [
+    getExploreSurveyKey(userId, track),
+    `nivaran_survey_${track}`,
+  ];
+  for (const key of candidateKeys) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return {
+            answers:
+              parsed.answers && typeof parsed.answers === "object" ? parsed.answers : {},
+            completed: Boolean(parsed.completed),
+            result: parsed.result || null,
+          };
+        }
+      }
+    } catch { }
+  }
+  return null;
+}
+
+function saveSurveyToStorage(
+  userId: string | null | undefined,
+  track: TrackType,
+  answers: Record<number, number>,
+  completed: boolean,
+  result: DiagnosticResult | null
+) {
+  if (typeof window === "undefined") return;
+  try {
+    const payload = JSON.stringify({
+      track,
+      answers,
+      completed,
+      result,
+      updatedAt: new Date().toISOString(),
+    });
+    localStorage.setItem(getExploreSurveyKey(userId, track), payload);
+  } catch { }
+}
+
+function readLocalTrackDiagnosticMap(
+  userId: string | null | undefined
+): Record<TrackType, SavedTrackDiagnostic> {
+  const map: Record<TrackType, SavedTrackDiagnostic> = {
+    sm: { currentDay: 1, streak: 0, shields: 1, hasCompletedSurvey: false },
+    sa: { currentDay: 1, streak: 0, shields: 1, hasCompletedSurvey: false },
+    gm: { currentDay: 1, streak: 0, shields: 1, hasCompletedSurvey: false },
+    jf: { currentDay: 1, streak: 0, shields: 1, hasCompletedSurvey: false },
+  };
+  if (typeof window === "undefined") return map;
+
+  const mergeEntry = (track: TrackType, raw: any) => {
+    if (!raw || typeof raw !== "object") return;
+    const prev = map[track];
+    const day = Number(raw.currentDay ?? raw.current_day);
+    const streak = raw.streak !== undefined ? Number(raw.streak) : NaN;
+    const responses = Array.isArray(raw.surveyResponses ?? raw.survey_responses)
+      ? raw.surveyResponses ?? raw.survey_responses
+      : prev.surveyResponses;
+    const hasSurvey =
+      prev.hasCompletedSurvey ||
+      Boolean(responses && responses.length >= 10) ||
+      (raw.severityScore !== undefined && raw.severityScore !== null) ||
+      (raw.severity_score !== undefined && raw.severity_score !== null) ||
+      (Number.isFinite(day) && day > 1);
+
+    map[track] = {
+      currentDay: Number.isFinite(day) && day >= 1 ? Math.max(prev.currentDay, day) : prev.currentDay,
+      streak: Number.isFinite(streak) ? Math.max(prev.streak, streak) : prev.streak,
+      shields:
+        raw.shields !== undefined && raw.shields !== null ? Number(raw.shields) : prev.shields,
+      targetDays: Number(raw.targetDays ?? raw.target_days) || prev.targetDays,
+      severityScore:
+        raw.severityScore !== undefined && raw.severityScore !== null
+          ? Number(raw.severityScore)
+          : raw.severity_score !== undefined && raw.severity_score !== null
+            ? Number(raw.severity_score)
+            : prev.severityScore,
+      severityLevel: raw.severityLevel || raw.severity_level || prev.severityLevel,
+      surveyResponses: responses,
+      startedDate: raw.startedDate || raw.started_date || prev.startedDate,
+      timezone: raw.timezone || prev.timezone,
+      hasCompletedSurvey: hasSurvey,
+    };
+  };
+
+  // 1. All-tracks progress maps (user-scoped then legacy)
+  const mapKeys = [
+    userId ? `nivaran_all_tracks_progress_${userId}` : "",
+    "nivaran_all_tracks_progress",
+  ].filter(Boolean);
+  for (const key of mapKeys) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        ALL_EXPLORE_TRACKS.forEach((t) => {
+          if (parsed?.[t]) mergeEntry(t, parsed[t]);
+        });
+      }
+    } catch { }
+  }
+
+  // 2. Per-track progress & survey keys (highest specificity)
+  ALL_EXPLORE_TRACKS.forEach((t) => {
+    try {
+      const trkRaw = localStorage.getItem(`nivaran_track_progress_${userId || "guest"}_${t}`);
+      if (trkRaw) mergeEntry(t, JSON.parse(trkRaw));
+    } catch { }
+
+    const savedSurvey = readSavedSurveyFromStorage(userId, t);
+    if (savedSurvey?.completed || savedSurvey?.result) {
+      map[t] = {
+        ...map[t],
+        hasCompletedSurvey: true,
+        targetDays: savedSurvey.result?.targetDays || map[t].targetDays,
+        severityScore: savedSurvey.result?.severityScore ?? map[t].severityScore,
+        severityLevel: savedSurvey.result?.severityLevel || map[t].severityLevel,
+      };
+    }
+  });
+
+  // 3. Singular legacy key (only merged into its own track)
+  try {
+    const singleRaw = localStorage.getItem("nivaran_track_progress");
+    if (singleRaw) {
+      const parsed = JSON.parse(singleRaw);
+      const t = parsed?.track as TrackType;
+      if (t && ALL_EXPLORE_TRACKS.includes(t)) {
+        mergeEntry(t, parsed);
+      }
+    }
+  } catch { }
+
+  return map;
+}
 
 function ExploreContent() {
   const router = useRouter();
@@ -92,8 +257,35 @@ function ExploreContent() {
   // Hydration-safe mount flag
   const [isMounted, setIsMounted] = useState(false);
 
-  // Active recovery indicator
+  // Active recovery indicator & per-track saved diagnostic completion map
   const [hasActiveTrackProgress, setHasActiveTrackProgress] = useState(false);
+  const [savedTracksMap, setSavedTracksMap] = useState<Record<TrackType, SavedTrackDiagnostic>>({
+    sm: { currentDay: 1, streak: 0, shields: 1, hasCompletedSurvey: false },
+    sa: { currentDay: 1, streak: 0, shields: 1, hasCompletedSurvey: false },
+    gm: { currentDay: 1, streak: 0, shields: 1, hasCompletedSurvey: false },
+    jf: { currentDay: 1, streak: 0, shields: 1, hasCompletedSurvey: false },
+  });
+  // Choice modal for clicking an already-started track ("Return to Day X" vs "Restart Addiction")
+  const [trackChoiceTarget, setTrackChoiceTarget] = useState<{
+    track: TrackType;
+    title: string;
+    currentDay: number;
+    targetDays?: number;
+    streak: number;
+  } | null>(null);
+  const [isRestartingTrack, setIsRestartingTrack] = useState(false);
+
+  // Close the track choice modal on Escape key
+  useEffect(() => {
+    if (!trackChoiceTarget) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isRestartingTrack) {
+        setTrackChoiceTarget(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [trackChoiceTarget, isRestartingTrack]);
 
   // Only show Return to Dashboard if user has active recovery AND arrived explicitly from the dashboard
   const showDashboardReturn = isMounted && hasActiveTrackProgress && fromDashboard;
@@ -118,28 +310,59 @@ function ExploreContent() {
         if (data?.user) {
           setCurrentUser(data.user);
 
-          // Check if active recovery track exists in track_progress
+          // Load ALL tracks' progress & diagnostic survey completion from localStorage + Supabase
+          const mergedTrackMap = readLocalTrackDiagnosticMap(data.user.id);
           try {
-            const { data: trk } = await supabase
+            const { data: trkRows } = await supabase
               .from("track_progress")
-              .select("id, track, current_day")
-              .eq("user_id", data.user.id)
-              .limit(1);
+              .select("id, track, current_day, streak, shields, severity_score, severity_level, target_days, survey_responses, started_date, timezone")
+              .eq("user_id", data.user.id);
 
-            if (trk && trk.length > 0) {
+            if (trkRows && trkRows.length > 0) {
               setHasActiveTrackProgress(true);
-              if (trk[0].track) {
-                setSelectedTrack(trk[0].track as TrackType);
+              trkRows.forEach((row: any) => {
+                const t = row.track as TrackType;
+                if (!ALL_EXPLORE_TRACKS.includes(t)) return;
+                const prev = mergedTrackMap[t];
+                const remoteDay = Number(row.current_day) || 1;
+                const responses = Array.isArray(row.survey_responses)
+                  ? row.survey_responses
+                  : prev.surveyResponses;
+                const hasSurvey =
+                  prev.hasCompletedSurvey ||
+                  Boolean(responses && responses.length >= 10) ||
+                  (row.severity_score !== null && row.severity_score !== undefined) ||
+                  remoteDay > 1;
+                mergedTrackMap[t] = {
+                  currentDay: Math.max(prev.currentDay, remoteDay),
+                  streak: Math.max(prev.streak, Number(row.streak) || 0),
+                  shields: row.shields !== null && row.shields !== undefined ? Number(row.shields) : prev.shields,
+                  targetDays: Number(row.target_days) || prev.targetDays,
+                  severityScore:
+                    row.severity_score !== null && row.severity_score !== undefined
+                      ? Number(row.severity_score)
+                      : prev.severityScore,
+                  severityLevel: row.severity_level || prev.severityLevel,
+                  surveyResponses: responses,
+                  startedDate: row.started_date || prev.startedDate,
+                  timezone: row.timezone || prev.timezone,
+                  hasCompletedSurvey: hasSurvey,
+                };
+              });
+              const activeTrackFromRow = trkRows[0]?.track as TrackType;
+              if (activeTrackFromRow && ALL_EXPLORE_TRACKS.includes(activeTrackFromRow)) {
+                setSelectedTrack(activeTrackFromRow);
               }
             } else {
-              // Also check localStorage as backup
-              const localTrack = localStorage.getItem("nivaran_track_progress");
-              setHasActiveTrackProgress(Boolean(localTrack));
+              const hasAnyLocal = ALL_EXPLORE_TRACKS.some(
+                (t) => mergedTrackMap[t].hasCompletedSurvey || mergedTrackMap[t].currentDay > 1
+              );
+              setHasActiveTrackProgress(hasAnyLocal || Boolean(localStorage.getItem("nivaran_track_progress")));
             }
           } catch {
-            const localTrack = localStorage.getItem("nivaran_track_progress");
-            setHasActiveTrackProgress(Boolean(localTrack));
+            setHasActiveTrackProgress(Boolean(localStorage.getItem("nivaran_track_progress")));
           }
+          setSavedTracksMap(mergedTrackMap);
 
           // Resolve real username from auth metadata / local auth even before profiles row exists
           const authMetaUsername = data.user.user_metadata?.username;
@@ -148,7 +371,7 @@ function ExploreContent() {
           try {
             const rawLocalAuth = localStorage.getItem("nivaran_auth_user");
             if (rawLocalAuth) localAuthUsername = JSON.parse(rawLocalAuth)?.username || "";
-          } catch {}
+          } catch { }
           const resolvedAuthName =
             (!isPlaceholderUsername(authMetaUsername) ? authMetaUsername.trim() : "") ||
             (!isPlaceholderUsername(localAuthUsername) ? localAuthUsername.trim() : "") ||
@@ -183,7 +406,7 @@ function ExploreContent() {
               setBioMedicalFlags(prof.medical_flags || []);
               localStorage.setItem("nivaran_profile", JSON.stringify(syncedProf));
             }
-          } catch {}
+          } catch { }
           return;
         }
       }
@@ -192,10 +415,12 @@ function ExploreContent() {
       const localUser = localStorage.getItem("nivaran_auth_user");
       const localProfile = localStorage.getItem("nivaran_profile");
       let parsedLocalUserName = "";
+      let resolvedLocalUserId: string | null = null;
       if (localUser) {
         try {
           const parsedUser = JSON.parse(localUser);
           setCurrentUser(parsedUser);
+          resolvedLocalUserId = parsedUser?.id || null;
           if (!isPlaceholderUsername(parsedUser?.username)) {
             parsedLocalUserName = parsedUser.username.trim();
             setBioUsername(parsedLocalUserName);
@@ -210,10 +435,14 @@ function ExploreContent() {
           if (parsed && parsed.height_cm) {
             setHasExistingProfile(true);
             setUserProfile(parsed);
+            if (!resolvedLocalUserId && parsed.id) resolvedLocalUserId = parsed.id;
+            if (parsed.active_track && ALL_EXPLORE_TRACKS.includes(parsed.active_track)) {
+              setSelectedTrack(parsed.active_track as TrackType);
+            }
             setBioUsername(
               (!isPlaceholderUsername(parsed.username) ? parsed.username.trim() : "") ||
-                parsedLocalUserName ||
-                "Seeker"
+              parsedLocalUserName ||
+              "Seeker"
             );
             setBioAge(parsed.age || "");
             setBioGender(parsed.gender || "male");
@@ -226,6 +455,14 @@ function ExploreContent() {
         } catch {
           // ignore
         }
+      }
+      const localDiagMap = readLocalTrackDiagnosticMap(resolvedLocalUserId);
+      setSavedTracksMap(localDiagMap);
+      const hasAnyLocalStarted = ALL_EXPLORE_TRACKS.some(
+        (t) => localDiagMap[t].hasCompletedSurvey || localDiagMap[t].currentDay > 1
+      );
+      if (hasAnyLocalStarted) {
+        setHasActiveTrackProgress(true);
       }
     }
 
@@ -265,39 +502,421 @@ function ExploreContent() {
     }
   };
 
-  // Open modal with track
+  // Resolve stable active user ID without unnecessarily creating duplicate guest IDs
+  const resolveStableUserId = (): string => {
+    if (currentUser?.id) return currentUser.id;
+    if (userProfile?.id) return userProfile.id;
+    if (typeof window !== "undefined") {
+      try {
+        const rawAuth = localStorage.getItem("nivaran_auth_user");
+        if (rawAuth) {
+          const parsed = JSON.parse(rawAuth);
+          if (parsed?.id) return parsed.id;
+        }
+      } catch { }
+    }
+    return "guest-user-" + Date.now();
+  };
+
+  // Helper: check whether a specific track already completed its diagnostic survey / started recovery
+  const getTrackDiagnosticStatus = (track: TrackType): SavedTrackDiagnostic => {
+    const uid = currentUser?.id || userProfile?.id || null;
+    const localMap = readLocalTrackDiagnosticMap(uid);
+    const localEntry = localMap[track];
+    const stateEntry = savedTracksMap[track];
+    return {
+      currentDay: Math.max(localEntry.currentDay, stateEntry.currentDay),
+      streak: Math.max(localEntry.streak, stateEntry.streak),
+      shields: stateEntry.shields ?? localEntry.shields ?? 1,
+      targetDays: stateEntry.targetDays || localEntry.targetDays,
+      severityScore: stateEntry.severityScore ?? localEntry.severityScore,
+      severityLevel: stateEntry.severityLevel || localEntry.severityLevel,
+      surveyResponses: stateEntry.surveyResponses || localEntry.surveyResponses,
+      startedDate: stateEntry.startedDate || localEntry.startedDate,
+      timezone: stateEntry.timezone || localEntry.timezone,
+      hasCompletedSurvey: Boolean(stateEntry.hasCompletedSurvey || localEntry.hasCompletedSurvey),
+    };
+  };
+
+  // Switch directly into Dashboard for a track whose diagnostic survey is already complete (no duplicate questions!)
+  const activateExistingTrackAndGoToDashboard = async (track: TrackType) => {
+    const uid = resolveStableUserId();
+    const status = getTrackDiagnosticStatus(track);
+    const updatedProf: UserProfile = {
+      ...(userProfile || {
+        id: uid,
+        username: bioUsername || "Seeker",
+        age: Number(bioAge) || 24,
+        gender: bioGender,
+        height_cm: bioHeightCm,
+        weight_kg: bioWeightKg,
+        activity_level: bioActivityLevel,
+        active_track: track,
+        dietary_preference: bioDiet,
+        medical_flags: bioMedicalFlags,
+        medical_notes: "",
+      }),
+      id: uid,
+      active_track: track,
+    };
+
+    setSelectedTrack(track);
+    setUserProfile(updatedProf);
+
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem("nivaran_profile", JSON.stringify(updatedProf));
+        const progressPayload = {
+          track,
+          current_day: status.currentDay || 1,
+          streak: status.streak || 0,
+          shields: status.shields ?? 1,
+          target_days: status.targetDays || 28,
+          severity_score: status.severityScore,
+          severity_level: status.severityLevel,
+          survey_responses: status.surveyResponses,
+          started_date: status.startedDate,
+          timezone: status.timezone,
+        };
+        localStorage.setItem(`nivaran_track_progress_${uid}_${track}`, JSON.stringify(progressPayload));
+        localStorage.setItem("nivaran_track_progress", JSON.stringify(progressPayload));
+
+        // Preserve all other tracks in all_tracks_progress
+        const rawAll =
+          localStorage.getItem(`nivaran_all_tracks_progress_${uid}`) ||
+          localStorage.getItem("nivaran_all_tracks_progress");
+        const allMap = rawAll ? JSON.parse(rawAll) : {};
+        allMap[track] = {
+          ...allMap[track],
+          currentDay: status.currentDay || 1,
+          streak: status.streak || 0,
+          shields: status.shields ?? 1,
+          targetDays: status.targetDays || allMap[track]?.targetDays || 28,
+          severityScore: status.severityScore ?? allMap[track]?.severityScore,
+          severityLevel: status.severityLevel || allMap[track]?.severityLevel,
+          surveyResponses: status.surveyResponses || allMap[track]?.surveyResponses,
+          startedDate: status.startedDate || allMap[track]?.startedDate,
+          timezone: status.timezone || allMap[track]?.timezone,
+        };
+        localStorage.setItem(`nivaran_all_tracks_progress_${uid}`, JSON.stringify(allMap));
+        localStorage.setItem("nivaran_all_tracks_progress", JSON.stringify(allMap));
+      } catch { }
+    }
+
+    const supabase = getSupabaseBrowserClient();
+    if (supabase && isSupabaseConfigured() && isValidUuid(uid)) {
+      supabase
+        .from("profiles")
+        .update({ active_track: track, updated_at: new Date().toISOString() })
+        .eq("id", uid)
+        .then(() => { });
+    }
+
+    setHasActiveTrackProgress(true);
+    setIsModalOpen(false);
+    router.push("/dashboard");
+  };
+
+  // Load any saved partial/complete answers for a specific track without wiping existing responses
+  const prepareSurveyForTrack = (track: TrackType) => {
+    const uid = resolveStableUserId();
+    const saved = readSavedSurveyFromStorage(uid, track);
+    const survey = TRACK_DIAGNOSTIC_SURVEYS[track] || TRACK_DIAGNOSTIC_SURVEYS.sm;
+
+    if (saved?.result) {
+      setSurveyAnswers(saved.answers || {});
+      setDiagnosticResult(saved.result);
+      setModalStep(4);
+      return;
+    }
+
+    const restoredAnswers = saved?.answers || {};
+    setSurveyAnswers(restoredAnswers);
+    setDiagnosticResult(null);
+
+    // Resume at first unanswered question for this track (0 if brand new)
+    const firstUnansweredIdx = survey.questions.findIndex(
+      (q) => restoredAnswers[q.id] === undefined
+    );
+    setSurveyQuestionIndex(firstUnansweredIdx === -1 ? 0 : firstUnansweredIdx);
+    setModalStep(3);
+  };
+
+  // Clear saved progress ONLY for the specified trackId without touching any other track
+  const clearTrackProgressData = async (track: TrackType) => {
+    const uid = resolveStableUserId();
+    const scopedIds = Array.from(
+      new Set([uid, userProfile?.id, "guest"].filter((v): v is string => Boolean(v)))
+    );
+    const resetAtIso = new Date().toISOString();
+
+    if (typeof window !== "undefined") {
+      try {
+        const trackPrefixes = [
+          "nivaran_tasks_",
+          "nivaran_late_tasks_",
+          "nivaran_draft_late_tasks_",
+          "nivaran_task_meta_",
+          "nivaran_day_done_",
+          "nivaran_day_done_at_",
+          "nivaran_rx_",
+        ];
+        const proofPrefixes = ["proofCard_", "vaultProof_", "nivaran_proof_card_"];
+        const trackDayToken = `_${track}_day_`;
+        const trackNumRegex = new RegExp(`_${track}_\\d+$`);
+        const keysToRemove: string[] = [];
+
+        for (let i = 0; i < localStorage.length; i += 1) {
+          const key = localStorage.key(i);
+          if (!key) continue;
+
+          if (
+            scopedIds.some(
+              (id) =>
+                key === `nivaran_track_progress_${id}_${track}` ||
+                key === `nivaran_viewing_day_${id}_${track}` ||
+                key === `nivaran_survey_${id}_${track}` ||
+                key === `nivaran_proof_card_${id}_${track}`
+            ) ||
+            key === `nivaran_survey_${track}` ||
+            key === `nivaran_prescription_${track}` ||
+            key === `proofCard_${track}` ||
+            key === `vaultProof_${track}` ||
+            key === `nivaran_proof_card_${track}`
+          ) {
+            keysToRemove.push(key);
+            continue;
+          }
+
+          if (
+            proofPrefixes.some((p) => key.startsWith(p)) &&
+            (key.endsWith(`_${track}`) || key.includes(`_${track}_`))
+          ) {
+            keysToRemove.push(key);
+            continue;
+          }
+
+          if (
+            trackPrefixes.some((p) => key.startsWith(p)) &&
+            (key.includes(trackDayToken) || trackNumRegex.test(key))
+          ) {
+            keysToRemove.push(key);
+          }
+        }
+        keysToRemove.forEach((k) => localStorage.removeItem(k));
+
+        // Clear ONLY this track's Consistency Relics (including sovereign_finish) across active user/guest keys
+        scopedIds.forEach((id) => {
+          const relicKey = `nivaran_relics_${id}`;
+          try {
+            const raw = localStorage.getItem(relicKey);
+            if (!raw) return;
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              const filtered = parsed.filter((r: any) => r?.track !== track);
+              localStorage.setItem(relicKey, JSON.stringify(filtered));
+            }
+          } catch { }
+          try {
+            localStorage.setItem(`nivaran_relic_reset_at_${id}_${track}`, resetAtIso);
+          } catch {}
+        });
+
+        // Clear global singular keys ONLY if they belong to this track
+        try {
+          const singleProgRaw = localStorage.getItem("nivaran_track_progress");
+          if (singleProgRaw && JSON.parse(singleProgRaw)?.track === track) {
+            localStorage.removeItem("nivaran_track_progress");
+          }
+        } catch { }
+        try {
+          const singleRxRaw = localStorage.getItem("nivaran_prescription");
+          if (singleRxRaw && JSON.parse(singleRxRaw)?.track === track) {
+            localStorage.removeItem("nivaran_prescription");
+          }
+        } catch { }
+
+        // Reset ONLY this track's entry inside all_tracks_progress maps
+        const mapKeys = Array.from(
+          new Set([
+            ...scopedIds.map((id) => `nivaran_all_tracks_progress_${id}`),
+            "nivaran_all_tracks_progress",
+          ])
+        );
+        mapKeys.forEach((mapKey) => {
+          try {
+            const raw = localStorage.getItem(mapKey);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (parsed && typeof parsed === "object") {
+                parsed[track] = {
+                  currentDay: 1,
+                  streak: 0,
+                  shields: 1,
+                  targetDays: 28,
+                  lastUpdatedAt: resetAtIso,
+                };
+                localStorage.setItem(mapKey, JSON.stringify(parsed));
+              }
+            }
+          } catch { }
+        });
+      } catch (storageErr) {
+        console.warn("Failed clearing local track progress:", storageErr);
+      }
+    }
+
+    // Clear Supabase records scoped strictly to (user_id, track)
+    const supabase = getSupabaseBrowserClient();
+    if (supabase && isSupabaseConfigured() && isValidUuid(uid)) {
+      try {
+        const results = await Promise.all([
+          supabase.from("daily_logs").delete().eq("user_id", uid).eq("track", track),
+          supabase.from("daily_prescriptions").delete().eq("user_id", uid).eq("track", track),
+          supabase.from("user_relics").delete().eq("user_id", uid).eq("track", track),
+          supabase.from("track_progress").upsert(
+            {
+              user_id: uid,
+              track,
+              current_day: 1,
+              streak: 0,
+              shields: 1,
+              severity_score: null,
+              severity_level: null,
+              target_days: 28,
+              survey_responses: [],
+              updated_at: resetAtIso,
+            },
+            { onConflict: "user_id,track" }
+          ),
+        ]);
+        results.forEach((res, idx) => {
+          if (res?.error) {
+            console.warn(`Supabase track restart step ${idx} warning:`, res.error);
+          }
+        });
+      } catch (dbErr) {
+        console.warn("Supabase track restart sync warning:", dbErr);
+      }
+    }
+
+    setSavedTracksMap((prev) => ({
+      ...prev,
+      [track]: {
+        currentDay: 1,
+        streak: 0,
+        shields: 1,
+        hasCompletedSurvey: false,
+      },
+    }));
+  };
+
+  // Opens the Return vs Restart choice modal for a track with existing progress
+  const openTrackChoiceModal = (track: TrackType) => {
+    const status = getTrackDiagnosticStatus(track);
+    const trackMeta = tracks.find((t) => t.id === track);
+    setTrackChoiceTarget({
+      track,
+      title: trackMeta?.title || "Recovery Track",
+      currentDay: status.currentDay || 1,
+      targetDays: status.targetDays,
+      streak: status.streak || 0,
+    });
+  };
+
+  // User chose "Restart Addiction" in the choice modal
+  const handleRestartSelectedTrack = async () => {
+    if (!trackChoiceTarget || isRestartingTrack) return;
+    const targetTrack = trackChoiceTarget.track;
+    setIsRestartingTrack(true);
+    try {
+      await clearTrackProgressData(targetTrack);
+      setTrackChoiceTarget(null);
+      setSelectedTrack(targetTrack);
+      setAuthError("");
+      setSurveyQuestionIndex(0);
+      setSurveyAnswers({});
+      setDiagnosticResult(null);
+
+      // Start fresh using the normal new-track onboarding flow
+      if (isProfileFresh(userProfile)) {
+        setModalStep(3);
+      } else {
+        setModalStep(2);
+      }
+      setIsModalOpen(true);
+    } finally {
+      setIsRestartingTrack(false);
+    }
+  };
+
+  // Open modal with track (shows Return vs Restart modal if track already has saved progress)
   const handleOpenModal = (trackId?: TrackType) => {
-    // If not authenticated, initialize guest seeker session seamlessly
+    // Reuse existing auth/guest session if present so saved per-track answers are never orphaned
     if (!currentUser) {
-      const guestUser = {
+      let existingUser: any = null;
+      if (typeof window !== "undefined") {
+        try {
+          const raw = localStorage.getItem("nivaran_auth_user");
+          if (raw) existingUser = JSON.parse(raw);
+        } catch { }
+      }
+      const userToUse = existingUser || {
         id: "guest-user-" + Date.now(),
         email: "guest@nivaran.app",
         isGuest: true,
       };
-      setCurrentUser(guestUser);
-      if (typeof window !== "undefined") {
-        localStorage.setItem("nivaran_auth_user", JSON.stringify(guestUser));
+      setCurrentUser(userToUse);
+      if (!existingUser && typeof window !== "undefined") {
+        localStorage.setItem("nivaran_auth_user", JSON.stringify(userToUse));
       }
     }
-    if (trackId) setSelectedTrack(trackId);
+
     setAuthError("");
-    setSurveyQuestionIndex(0);
-    setSurveyAnswers({});
+
+    if (trackId) {
+      setSelectedTrack(trackId);
+      const trackStatus = getTrackDiagnosticStatus(trackId);
+
+      // If this track already has saved progress, show choice modal instead of direct redirect
+      if (trackStatus.hasCompletedSurvey || trackStatus.currentDay > 1) {
+        openTrackChoiceModal(trackId);
+        return;
+      }
+
+      // Brand-new track: skip redundant Step 1 and go straight to Biometrics (if needed) or Survey (once)
+      if (isProfileFresh(userProfile)) {
+        prepareSurveyForTrack(trackId);
+      } else {
+        setSurveyQuestionIndex(0);
+        setSurveyAnswers({});
+        setDiagnosticResult(null);
+        setModalStep(2);
+      }
+      setIsModalOpen(true);
+      return;
+    }
+
+    // Generic CTA (no track pre-selected): open Step 1
     setDiagnosticResult(null);
     setModalStep(1);
     setIsModalOpen(true);
   };
 
-  // Step 1: Track Selected -> Proceed to Next Step
+  // Step 1: Track Selected -> Show choice modal if already started, otherwise continue cleanly
   const handleContinueFromTrack = () => {
     setAuthError("");
+    const trackStatus = getTrackDiagnosticStatus(selectedTrack);
+
+    if (trackStatus.hasCompletedSurvey || trackStatus.currentDay > 1) {
+      setIsModalOpen(false);
+      openTrackChoiceModal(selectedTrack);
+      return;
+    }
+
     if (isProfileFresh(userProfile)) {
-      // Step 2 is auto-skipped if profile is fresh (<= 30 days) -> proceed to Step 3
-      setSurveyQuestionIndex(0);
-      setSurveyAnswers({});
-      setModalStep(3);
+      prepareSurveyForTrack(selectedTrack);
     } else {
-      // Profile missing or > 30 days -> Show Biometrics (Step 2)
       setModalStep(2);
     }
   };
@@ -326,7 +945,7 @@ function ExploreContent() {
       try {
         const rawLocal = localStorage.getItem("nivaran_auth_user");
         if (rawLocal) localAuthName = JSON.parse(rawLocal)?.username || "";
-      } catch {}
+      } catch { }
 
       const userId = activeUser?.id || userProfile?.id || "user-" + Date.now();
       const sanitizedUsername =
@@ -383,10 +1002,15 @@ function ExploreContent() {
       setUserProfile(profileData);
       setHasExistingProfile(true);
 
-      // Successfully saved physical profile -> advance to Step 3: Diagnostic Survey!
-      setSurveyQuestionIndex(0);
-      setSurveyAnswers({});
-      setModalStep(3);
+      // If this track already completed its diagnostic survey, skip straight to dashboard!
+      const trackStatus = getTrackDiagnosticStatus(selectedTrack);
+      if (trackStatus.hasCompletedSurvey) {
+        await activateExistingTrackAndGoToDashboard(selectedTrack);
+        return;
+      }
+
+      // Successfully saved physical profile -> advance to Step 3 (resuming any saved per-track answers)
+      prepareSurveyForTrack(selectedTrack);
     } catch (err: any) {
       setAuthError(err.message || "Failed to save biometrics.");
     } finally {
@@ -394,21 +1018,35 @@ function ExploreContent() {
     }
   };
 
-  // Step 3: Diagnostic Survey Option Click
+  // Step 3: Diagnostic Survey Option Click (persist per-track answers & never loop back to Q1)
   const handleSelectSurveyOption = (score: number) => {
     const survey = TRACK_DIAGNOSTIC_SURVEYS[selectedTrack] || TRACK_DIAGNOSTIC_SURVEYS.sm;
     const currentQuestion = survey.questions[surveyQuestionIndex];
     if (!currentQuestion) return;
 
+    const uid = resolveStableUserId();
     const nextAnswers = { ...surveyAnswers, [currentQuestion.id]: score };
     setSurveyAnswers(nextAnswers);
 
     if (surveyQuestionIndex < survey.questions.length - 1) {
-      setSurveyQuestionIndex((prev) => prev + 1);
+      saveSurveyToStorage(uid, selectedTrack, nextAnswers, false, null);
+      setSurveyQuestionIndex((prev) => Math.min(prev + 1, survey.questions.length - 1));
     } else {
-      // 10th question answered! Compute score & advance to Step 4: Diagnostic Report Card
+      // Final question answered! Compute score, save completed per-track survey, & advance to Step 4 Report Card
       const result = calculateDiagnosticScore(selectedTrack, nextAnswers);
+      saveSurveyToStorage(uid, selectedTrack, nextAnswers, true, result);
       setDiagnosticResult(result);
+      setSavedTracksMap((prev) => ({
+        ...prev,
+        [selectedTrack]: {
+          ...prev[selectedTrack],
+          hasCompletedSurvey: true,
+          targetDays: result.targetDays,
+          severityScore: result.severityScore,
+          severityLevel: result.severityLevel,
+          surveyResponses: result.surveyResponses,
+        },
+      }));
       setModalStep(4);
     }
   };
@@ -434,7 +1072,7 @@ function ExploreContent() {
       try {
         const rawLocal = localStorage.getItem("nivaran_auth_user");
         if (rawLocal) localAuthNamePlan = JSON.parse(rawLocal)?.username || "";
-      } catch {}
+      } catch { }
 
       const resolvedPlanUsername =
         (!isPlaceholderUsername(userProfile?.username) ? userProfile!.username.trim() : "") ||
@@ -450,18 +1088,18 @@ function ExploreContent() {
       const profile: UserProfile = userProfile
         ? { ...userProfile, username: resolvedPlanUsername }
         : {
-            id: userId,
-            username: resolvedPlanUsername,
-            age: Number(bioAge) || 24,
-            gender: bioGender,
-            height_cm: bioHeightCm,
-            weight_kg: bioWeightKg,
-            activity_level: bioActivityLevel,
-            active_track: selectedTrack,
-            dietary_preference: bioDiet,
-            medical_flags: bioMedicalFlags,
-            medical_notes: "",
-          };
+          id: userId,
+          username: resolvedPlanUsername,
+          age: Number(bioAge) || 24,
+          gender: bioGender,
+          height_cm: bioHeightCm,
+          weight_kg: bioWeightKg,
+          activity_level: bioActivityLevel,
+          active_track: selectedTrack,
+          dietary_preference: bioDiet,
+          medical_flags: bioMedicalFlags,
+          medical_notes: "",
+        };
 
       const userTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
       const startedDate = getLocalDateString(userTimezone);
@@ -482,7 +1120,43 @@ function ExploreContent() {
         updated_at: new Date().toISOString(),
       };
 
-      // 1. Upsert profile and track_progress into Supabase
+      // Preserve any existing progress for this track so switching/re-exploring never resets currentDay to 1
+      let existingTrackProg: {
+        currentDay: number;
+        streak: number;
+        shields: number;
+        startedDate?: string;
+      } | null = null;
+
+      try {
+        const perTrackRaw = localStorage.getItem(`nivaran_track_progress_${userId}_${selectedTrack}`);
+        if (perTrackRaw) {
+          const p = JSON.parse(perTrackRaw);
+          existingTrackProg = {
+            currentDay: Number(p.current_day ?? p.currentDay) || 1,
+            streak: Number(p.streak) || 0,
+            shields: p.shields !== undefined ? Number(p.shields) : 1,
+            startedDate: p.started_date || p.startedDate,
+          };
+        }
+        if (!existingTrackProg) {
+          const rawAllCheck = localStorage.getItem("nivaran_all_tracks_progress");
+          if (rawAllCheck) {
+            const parsedAllCheck = JSON.parse(rawAllCheck);
+            const entry = parsedAllCheck?.[selectedTrack];
+            if (entry) {
+              existingTrackProg = {
+                currentDay: Number(entry.currentDay ?? entry.current_day) || 1,
+                streak: Number(entry.streak) || 0,
+                shields: entry.shields !== undefined ? Number(entry.shields) : 1,
+                startedDate: entry.startedDate || entry.started_date,
+              };
+            }
+          }
+        }
+      } catch { }
+
+      // 1. Upsert profile and track_progress into Supabase (preserving existing day/streak if track was already started)
       if (supabase && isSupabaseConfigured() && activeUser?.id && isValidUuid(activeUser.id)) {
         try {
           const dbProfile = sanitizeProfileForDb({
@@ -503,17 +1177,44 @@ function ExploreContent() {
             console.warn("Profile upsert warning:", profErr);
           }
 
+          // Check existing row in Supabase so we never overwrite a user's progress back to Day 1
+          const { data: existingDbRow } = await supabase
+            .from("track_progress")
+            .select("current_day, streak, shields, started_date")
+            .eq("user_id", activeUser.id)
+            .eq("track", selectedTrack)
+            .maybeSingle();
+
+          if (existingDbRow) {
+            const remoteDay = Number(existingDbRow.current_day) || 1;
+            const localDay = existingTrackProg?.currentDay || 1;
+            existingTrackProg = {
+              currentDay: Math.max(remoteDay, localDay),
+              streak: Math.max(Number(existingDbRow.streak) || 0, existingTrackProg?.streak || 0),
+              shields:
+                existingDbRow.shields !== null && existingDbRow.shields !== undefined
+                  ? Number(existingDbRow.shields)
+                  : existingTrackProg?.shields ?? 1,
+              startedDate: existingDbRow.started_date || existingTrackProg?.startedDate,
+            };
+          }
+
+          const preservedDay = existingTrackProg?.currentDay || 1;
+          const preservedStreak = existingTrackProg?.streak || 0;
+          const preservedShields = existingTrackProg?.shields ?? 1;
+          const preservedStartedDate = existingTrackProg?.startedDate || startedDate;
+
           const dbTrack = sanitizeTrackProgressForDb({
             user_id: activeUser.id,
             track: selectedTrack,
-            current_day: 1,
-            streak: 0,
-            shields: 1,
+            current_day: preservedDay,
+            streak: preservedStreak,
+            shields: preservedShields,
             severity_score: diagnosticResult.severityScore,
             severity_level: diagnosticResult.severityLevel,
             target_days: diagnosticResult.targetDays,
             survey_responses: diagnosticResult.surveyResponses,
-            started_date: startedDate,
+            started_date: preservedStartedDate,
             timezone: userTimezone,
           });
 
@@ -529,8 +1230,25 @@ function ExploreContent() {
         }
       }
 
-      // 2. Persist in local storage
-      localStorage.setItem("nivaran_track_progress", JSON.stringify(progressData));
+      const finalDay = existingTrackProg?.currentDay || 1;
+      const finalStreak = existingTrackProg?.streak || 0;
+      const finalShields = existingTrackProg?.shields ?? 1;
+      const finalStartedDate = existingTrackProg?.startedDate || startedDate;
+
+      const resolvedProgressData = {
+        ...progressData,
+        current_day: finalDay,
+        streak: finalStreak,
+        shields: finalShields,
+        started_date: finalStartedDate,
+      };
+
+      // 2. Persist in local storage (both per-track namespaced key and summary keys)
+      localStorage.setItem("nivaran_track_progress", JSON.stringify(resolvedProgressData));
+      localStorage.setItem(
+        `nivaran_track_progress_${userId}_${selectedTrack}`,
+        JSON.stringify(resolvedProgressData)
+      );
       localStorage.setItem(
         "nivaran_profile",
         JSON.stringify({
@@ -550,7 +1268,7 @@ function ExploreContent() {
         localStorage.setItem("nivaran_auth_user", JSON.stringify(guestUser));
       }
 
-      // Ensure all_tracks_progress has user's selected track with target_days immediately
+      // Ensure all_tracks_progress preserves existing tracks & updates only selectedTrack without resetting currentDay
       try {
         let currentAllProgress: Record<string, any> = {
           sm: { currentDay: 1, streak: 0, shields: 1, targetDays: 28 },
@@ -558,26 +1276,35 @@ function ExploreContent() {
           gm: { currentDay: 1, streak: 0, shields: 1, targetDays: 28 },
           jf: { currentDay: 1, streak: 0, shields: 1, targetDays: 28 },
         };
-        const rawAll = localStorage.getItem("nivaran_all_tracks_progress");
+        const rawAll =
+          localStorage.getItem(`nivaran_all_tracks_progress_${userId}`) ||
+          localStorage.getItem("nivaran_all_tracks_progress");
         if (rawAll) {
           const parsedAll = JSON.parse(rawAll);
           currentAllProgress = { ...currentAllProgress, ...parsedAll };
         }
         currentAllProgress[selectedTrack] = {
-          currentDay: 1,
-          streak: 0,
-          shields: 1,
+          ...currentAllProgress[selectedTrack],
+          currentDay: finalDay,
+          streak: finalStreak,
+          shields: finalShields,
           targetDays: diagnosticResult.targetDays,
           severityScore: diagnosticResult.severityScore,
           severityLevel: diagnosticResult.severityLevel,
           surveyResponses: diagnosticResult.surveyResponses,
+          startedDate: finalStartedDate,
+          timezone: userTimezone,
         };
         localStorage.setItem("nivaran_all_tracks_progress", JSON.stringify(currentAllProgress));
+        localStorage.setItem(
+          `nivaran_all_tracks_progress_${userId}`,
+          JSON.stringify(currentAllProgress)
+        );
       } catch (storageErr) {
         console.warn("Failed saving all_tracks_progress:", storageErr);
       }
 
-      // 3. Make POST request to FastAPI to generate Day 1 prescription with diagnostic baseline
+      // 3. Make POST request to FastAPI to generate prescription for the preserved current day
       const prescriptionPayload: BiometricInput = {
         user_id: userId,
         username: profile.username || "Seeker",
@@ -587,7 +1314,7 @@ function ExploreContent() {
         weight_kg: profile.weight_kg,
         activity_level: profile.activity_level,
         track: selectedTrack,
-        day_number: 1,
+        day_number: finalDay,
         medical_flags: profile.medical_flags || [],
         medical_notes: profile.medical_notes || "",
         dietary_preference: profile.dietary_preference || "vegetarian",
@@ -619,7 +1346,7 @@ function ExploreContent() {
               localStorage.removeItem("nivaran_prescription");
             }
           }
-        } catch {}
+        } catch { }
       }
 
       // Extra safety: save freshly generated prescription to daily_prescriptions only when it matches selectedTrack
@@ -641,6 +1368,25 @@ function ExploreContent() {
           console.warn("Supabase direct rx upsert:", dbRxErr);
         }
       }
+
+      // Ensure per-track survey completion is permanently recorded under this track's ID
+      saveSurveyToStorage(userId, selectedTrack, surveyAnswers, true, diagnosticResult);
+      setSavedTracksMap((prev) => ({
+        ...prev,
+        [selectedTrack]: {
+          ...prev[selectedTrack],
+          currentDay: finalDay,
+          streak: finalStreak,
+          shields: finalShields,
+          targetDays: diagnosticResult.targetDays,
+          severityScore: diagnosticResult.severityScore,
+          severityLevel: diagnosticResult.severityLevel,
+          surveyResponses: diagnosticResult.surveyResponses,
+          startedDate: finalStartedDate,
+          timezone: userTimezone,
+          hasCompletedSurvey: true,
+        },
+      }));
 
       // 4. Route to dashboard
       setHasActiveTrackProgress(true);
@@ -769,8 +1515,8 @@ function ExploreContent() {
                   key={link.id}
                   onClick={() => scrollTo(link.id)}
                   className={`px-3.5 py-1.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${isActive
-                      ? "text-[#2D221A] font-semibold bg-[#F0ECE7]"
-                      : "text-[#6E5D52] hover:text-[#2D221A] hover:bg-[#F0ECE7]/60"
+                    ? "text-[#2D221A] font-semibold bg-[#F0ECE7]"
+                    : "text-[#6E5D52] hover:text-[#2D221A] hover:bg-[#F0ECE7]/60"
                     }`}
                 >
                   {link.label}
@@ -838,8 +1584,8 @@ function ExploreContent() {
               key={link.id}
               onClick={() => scrollTo(link.id)}
               className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${activeSection === link.id
-                  ? "bg-[#8C6A4F] text-white"
-                  : "bg-white text-[#6E5D52] border border-[#EAE5DE]"
+                ? "bg-[#8C6A4F] text-white"
+                : "bg-white text-[#6E5D52] border border-[#EAE5DE]"
                 }`}
             >
               {link.label}
@@ -946,13 +1692,17 @@ function ExploreContent() {
                   </div>
 
                   <div className="pt-4 mt-4 border-t border-[#EAE5DE]">
-                    {showDashboardReturn && (userProfile?.active_track === t.id || selectedTrack === t.id) ? (
+                    {savedTracksMap[t.id]?.hasCompletedSurvey || savedTracksMap[t.id]?.currentDay > 1 ? (
                       <button
                         type="button"
-                        onClick={() => router.push("/dashboard")}
+                        onClick={() => openTrackChoiceModal(t.id)}
                         className="w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-white transition-all cursor-pointer shadow-xs bg-[#8C6A4F] hover:bg-[#73543B] active:scale-95 flex items-center justify-center gap-1.5"
                       >
-                        <span>Continue in Dashboard</span>
+                        <span>
+                          {userProfile?.active_track === t.id || (showDashboardReturn && selectedTrack === t.id)
+                            ? "Continue in Dashboard"
+                            : `Resume Day ${savedTracksMap[t.id].currentDay}`}
+                        </span>
                         <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     ) : (
@@ -960,7 +1710,7 @@ function ExploreContent() {
                         onClick={() => handleOpenModal(t.id)}
                         className="w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-white transition-all cursor-pointer shadow-xs bg-[#8C6A4F] hover:bg-[#73543B] active:scale-95 flex items-center justify-center gap-1.5"
                       >
-                        <span>{showDashboardReturn ? "Switch to this Track" : "Select Your Track"}</span>
+                        <span>{showDashboardReturn ? "Start this Track" : "Select Your Track"}</span>
                         <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     )}
@@ -1112,6 +1862,102 @@ function ExploreContent() {
       </main>
 
       {/* ======================================================== */}
+      {/* EXISTING TRACK CHOICE MODAL (Return vs Restart)          */}
+      {/* ======================================================== */}
+      {trackChoiceTarget && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="track-choice-modal-title"
+        >
+          {/* Dimmed Backdrop */}
+          <div
+            onClick={() => {
+              if (!isRestartingTrack) setTrackChoiceTarget(null);
+            }}
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity duration-200"
+            aria-hidden="true"
+          />
+
+          {/* Modal Card */}
+          <div className="relative z-10 w-full max-w-md rounded-3xl p-6 sm:p-7 bg-white dark:bg-[#221C17] border border-[#EAE5DE] dark:border-white/12 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-200">
+            <button
+              type="button"
+              disabled={isRestartingTrack}
+              onClick={() => setTrackChoiceTarget(null)}
+              aria-label="Close popup"
+              className="absolute top-4 right-4 p-1.5 rounded-full text-[#6E5D52] dark:text-[#C5B4A5] hover:text-[#2D221A] dark:hover:text-white hover:bg-[#F0ECE7] dark:hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="space-y-2 pr-8">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#F0ECE7] dark:bg-white/10 text-[#8C6A4F] dark:text-[#E2BA91]">
+                Saved Progress Found
+              </span>
+              <h3
+                id="track-choice-modal-title"
+                className="text-xl font-black text-[#2D221A] dark:text-[#FAF6F0]"
+              >
+                {trackChoiceTarget.title}
+              </h3>
+              <p className="text-xs sm:text-sm text-[#6E5D52] dark:text-[#C5B4A5] leading-relaxed">
+                You already have saved recovery progress on{" "}
+                <strong className="text-[#2D221A] dark:text-[#FAF6F0]">
+                  Day {trackChoiceTarget.currentDay}
+                  {trackChoiceTarget.targetDays ? ` of ${trackChoiceTarget.targetDays}` : ""}
+                </strong>
+                {trackChoiceTarget.streak > 0 ? ` (${trackChoiceTarget.streak}d streak)` : ""}.
+                How would you like to proceed?
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={isRestartingTrack}
+                onClick={() => {
+                  const chosen = trackChoiceTarget.track;
+                  setTrackChoiceTarget(null);
+                  void activateExistingTrackAndGoToDashboard(chosen);
+                }}
+                className="w-full py-3.5 px-5 rounded-xl font-bold text-sm text-white bg-[#8C6A4F] hover:bg-[#73543B] transition-all shadow-sm active:scale-[0.99] cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                <span>Return to Day {trackChoiceTarget.currentDay}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                disabled={isRestartingTrack}
+                onClick={() => void handleRestartSelectedTrack()}
+                className="w-full py-3 px-5 rounded-xl font-bold text-xs sm:text-sm text-rose-700 dark:text-rose-300 bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/12 dark:hover:bg-rose-500/20 border border-rose-200 dark:border-rose-400/30 transition-all active:scale-[0.99] cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                <RotateCcw className={`w-4 h-4 ${isRestartingTrack ? "animate-spin" : ""}`} />
+                <span>
+                  {isRestartingTrack ? "Restarting Track..." : "Restart Addiction"}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isRestartingTrack}
+                onClick={() => setTrackChoiceTarget(null)}
+                className="w-full py-2 px-4 rounded-xl font-semibold text-xs text-[#6E5D52] dark:text-[#C5B4A5] hover:text-[#2D221A] dark:hover:text-white hover:bg-[#F0ECE7] dark:hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </div>
+
+            <p className="text-[11px] text-[#8C7B70] dark:text-[#A8988B] text-center leading-snug">
+              Restarting only resets <strong>{trackChoiceTarget.title}</strong>. Your other recovery tracks remain untouched.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
       {/* MULTI-STEP ONBOARDING & TRACK SELECTION MODAL            */}
       {/* ======================================================== */}
       {isModalOpen && (
@@ -1191,8 +2037,8 @@ function ExploreContent() {
                             key={t.id}
                             onClick={() => setSelectedTrack(t.id)}
                             className={`p-4 rounded-2xl border-2 transition-all cursor-pointer flex flex-col justify-between space-y-2 select-none ${isSelected
-                                ? "border-[#8C6A4F] bg-[#8C6A4F]/10 shadow-xs"
-                                : "border-[#E8EEE7] bg-white hover:border-[#8C6A4F]/40"
+                              ? "border-[#8C6A4F] bg-[#8C6A4F]/10 shadow-xs"
+                              : "border-[#E8EEE7] bg-white hover:border-[#8C6A4F]/40"
                               }`}
                           >
                             <div className="flex items-center justify-between">
@@ -1363,8 +2209,8 @@ function ExploreContent() {
                                 );
                               }}
                               className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${isChecked
-                                  ? "bg-[#E8EEE7] border-[#8C6A4F] text-[#35291F] font-bold shadow-xs"
-                                  : "bg-white border-[#E8EEE7] text-[#35291F]/70 hover:border-[#8C6A4F]/50"
+                                ? "bg-[#E8EEE7] border-[#8C6A4F] text-[#35291F] font-bold shadow-xs"
+                                : "bg-white border-[#E8EEE7] text-[#35291F]/70 hover:border-[#8C6A4F]/50"
                                 }`}
                             >
                               {isChecked ? "✓ " : "+ "}
@@ -1458,8 +2304,8 @@ function ExploreContent() {
                                 type="button"
                                 onClick={() => handleSelectSurveyOption(opt.score)}
                                 className={`p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer flex flex-col justify-between space-y-1 select-none active:scale-[0.99] ${isChosen
-                                    ? "border-[#8C6A4F] bg-[#8C6A4F]/10 shadow-xs ring-1 ring-[#8C6A4F]"
-                                    : "border-[#EAE5DE] dark:border-white/10 bg-white dark:bg-[#26201B] hover:border-[#8C6A4F]/50 hover:bg-[#FAF8F5] dark:hover:bg-[#302720]"
+                                  ? "border-[#8C6A4F] bg-[#8C6A4F]/10 shadow-xs ring-1 ring-[#8C6A4F]"
+                                  : "border-[#EAE5DE] dark:border-white/10 bg-white dark:bg-[#26201B] hover:border-[#8C6A4F]/50 hover:bg-[#FAF8F5] dark:hover:bg-[#302720]"
                                   }`}
                               >
                                 <div className="flex items-center justify-between">
@@ -1468,8 +2314,8 @@ function ExploreContent() {
                                   </span>
                                   <span
                                     className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${isChosen
-                                        ? "bg-[#8C6A4F] text-white"
-                                        : "bg-[#F0ECE7] dark:bg-[#1A1512] text-[#6E5D52] dark:text-[#DDD4CA]"
+                                      ? "bg-[#8C6A4F] text-white"
+                                      : "bg-[#F0ECE7] dark:bg-[#1A1512] text-[#6E5D52] dark:text-[#DDD4CA]"
                                       }`}
                                   >
                                     {opt.score} {opt.score === 1 ? "pt" : "pts"}
@@ -1510,11 +2356,24 @@ function ExploreContent() {
                                 if (surveyQuestionIndex < activeSurvey.questions.length - 1) {
                                   setSurveyQuestionIndex((prev) => prev + 1);
                                 } else {
+                                  const uid = resolveStableUserId();
                                   const res = calculateDiagnosticScore(
                                     selectedTrack,
                                     surveyAnswers
                                   );
+                                  saveSurveyToStorage(uid, selectedTrack, surveyAnswers, true, res);
                                   setDiagnosticResult(res);
+                                  setSavedTracksMap((prev) => ({
+                                    ...prev,
+                                    [selectedTrack]: {
+                                      ...prev[selectedTrack],
+                                      hasCompletedSurvey: true,
+                                      targetDays: res.targetDays,
+                                      severityScore: res.severityScore,
+                                      severityLevel: res.severityLevel,
+                                      surveyResponses: res.surveyResponses,
+                                    },
+                                  }));
                                   setModalStep(4);
                                 }
                               }}
@@ -1551,10 +2410,10 @@ function ExploreContent() {
                           </div>
                           <span
                             className={`px-3 py-1 rounded-full text-xs font-bold border ${diagnosticResult.severityLevel === "minor"
-                                ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/40"
-                                : diagnosticResult.severityLevel === "severe"
-                                  ? "bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border-rose-200 dark:border-rose-800/40"
-                                  : "bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800/40"
+                              ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/40"
+                              : diagnosticResult.severityLevel === "severe"
+                                ? "bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border-rose-200 dark:border-rose-800/40"
+                                : "bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800/40"
                               }`}
                           >
                             {diagnosticResult.classificationTitle}
