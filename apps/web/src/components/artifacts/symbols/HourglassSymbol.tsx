@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 import type { ArtifactStage } from "@/lib/constants/artifacts";
 
 export interface SymbolProps {
@@ -8,69 +8,140 @@ export interface SymbolProps {
   isOutline?: boolean;
 }
 
+/**
+ * Shared "The Still Hourglass" — Moderately minimal sculpted form (viewBox="0 0 128 128").
+ * Essential anatomy only: clean metallic end-caps, smooth tapered glass bulbs,
+ * crisp central waist, single left-edge glass highlight, and calm bottom sand mound.
+ * Consumed identically by /dashboard (TrophyProgress) and SanctuaryVaultModal.
+ */
 export function HourglassSymbol({
   className = "w-8 h-8",
   fillUrl,
   isOutline = false,
 }: SymbolProps) {
-  const fill = isOutline ? "currentColor" : fillUrl || "currentColor";
-  const fillOpacity = isOutline ? 0.14 : 1;
-  const stroke = isOutline ? "currentColor" : fillUrl || "currentColor";
-  const strokeOpacity = isOutline ? 0.35 : 0.9;
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const glassId = `hg-gl-${uid}`;
+  const capId = `hg-cap-${uid}`;
+  const sandId = `hg-sd-${uid}`;
+  const floorId = `hg-fl-${uid}`;
+
+  const metal = isOutline ? "currentColor" : fillUrl || "currentColor";
 
   return (
-    <svg viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
-      {/* Bold sculpted top & bottom caps */}
-      <rect
-        x="15"
-        y="9"
-        width="34"
-        height="5.5"
-        rx="2.75"
-        fill={fill}
-        fillOpacity={fillOpacity}
-        stroke={stroke}
-        strokeOpacity={strokeOpacity}
-        strokeWidth={isOutline ? "1.2" : "0.6"}
+    <svg
+      viewBox="0 0 128 128"
+      fill="none"
+      className={`${className} overflow-visible`}
+      aria-hidden="true"
+    >
+      <defs>
+        <radialGradient id={floorId} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#000000" stopOpacity="0.32" />
+          <stop offset="60%" stopColor="#000000" stopOpacity="0.1" />
+          <stop offset="100%" stopColor="#000000" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id={glassId} x1="15%" y1="0%" x2="88%" y2="100%">
+          <stop offset="0%" stopColor="#3B312A" stopOpacity="0.62" />
+          <stop offset="50%" stopColor="#1E1814" stopOpacity="0.78" />
+          <stop offset="100%" stopColor="#120E0B" stopOpacity="0.88" />
+        </linearGradient>
+        <linearGradient id={capId} x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#000000" stopOpacity="0.22" />
+          <stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.28" />
+          <stop offset="100%" stopColor="#000000" stopOpacity="0.26" />
+        </linearGradient>
+        <radialGradient id={sandId} cx="50%" cy="68%" r="58%">
+          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.55" />
+          <stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.14" />
+          <stop offset="100%" stopColor="#000000" stopOpacity="0.18" />
+        </radialGradient>
+      </defs>
+
+      {/* Soft grounded floor shadow */}
+      <ellipse
+        cx="64"
+        cy="112"
+        rx="32"
+        ry="5.5"
+        fill={`url(#${floorId})`}
+        opacity={isOutline ? 0.25 : 0.8}
       />
-      <rect
-        x="15"
-        y="49.5"
-        width="34"
-        height="5.5"
-        rx="2.75"
-        fill={fill}
-        fillOpacity={fillOpacity}
-        stroke={stroke}
-        strokeOpacity={strokeOpacity}
-        strokeWidth={isOutline ? "1.2" : "0.6"}
-      />
-      {/* Solid hourglass vessel silhouette */}
+
+      {/* Smooth tapered glass bulbs joined at a crisp central waist */}
       <path
-        d="M19.5 14.5H44.5V19C44.5 26.2 36.2 29.2 32 32C36.2 34.8 44.5 37.8 44.5 45V49.5H19.5V45C19.5 37.8 27.8 34.8 32 32C27.8 29.2 19.5 26.2 19.5 19V14.5Z"
-        fill={fill}
-        fillOpacity={fillOpacity}
-        stroke={stroke}
-        strokeOpacity={strokeOpacity}
-        strokeWidth={isOutline ? "1.4" : "0.9"}
+        d="M40 28H88V36C88 50 70 57 65.5 62.5C64.6 63.5 64.6 64.5 65.5 65.5C70 71 88 78 88 92V100H40V92C40 78 58 71 62.5 65.5C63.4 64.5 63.4 63.5 62.5 62.5C58 57 40 50 40 36V28Z"
+        fill={isOutline ? metal : `url(#${glassId})`}
+        fillOpacity={isOutline ? 0.1 : 1}
+        stroke={metal}
+        strokeOpacity={isOutline ? 0.36 : 0.88}
+        strokeWidth="2.2"
         strokeLinejoin="round"
       />
-      {/* Recessed inner chamber bevels (visible on metallic fill) */}
+
+      {/* Clean bottom sand mound */}
       {!isOutline && (
         <>
           <path
-            d="M24 19H40C39.2 23.4 35.8 26.2 32 28.4C28.2 26.2 24.8 23.4 24 19Z"
-            fill="#000000"
-            fillOpacity="0.16"
+            d="M44 97.5C47.5 85.5 55.5 79 64 77.5C72.5 79 80.5 85.5 84 97.5H44Z"
+            fill={metal}
           />
           <path
-            d="M24.5 45.5H39.5C38.6 41.2 35.4 38.6 32 36.4C28.6 38.6 25.4 41.2 24.5 45.5Z"
-            fill="#FFFFFF"
-            fillOpacity="0.24"
+            d="M44 97.5C47.5 85.5 55.5 79 64 77.5C72.5 79 80.5 85.5 84 97.5H44Z"
+            fill={`url(#${sandId})`}
           />
-          <circle cx="32" cy="32" r="2.2" fill="#FFFFFF" fillOpacity="0.6" />
+          {/* Subtle single vertical curved glass highlight along the left edge */}
+          <path
+            d="M46 36C46 46 53 52 59 58"
+            stroke="#FFFFFF"
+            strokeOpacity="0.56"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+          <path
+            d="M46 92C46 82 53 76 59 70"
+            stroke="#FFFFFF"
+            strokeOpacity="0.34"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+          {/* Subtle waist focal glint */}
+          <circle cx="64" cy="64" r="1.8" fill="#FFFFFF" fillOpacity="0.72" />
         </>
       )}
+
+      {/* Clean rounded top & bottom metallic end-caps (uniform stroke, no rivets) */}
+      <g>
+        <rect
+          x="32"
+          y="20"
+          width="64"
+          height="9"
+          rx="4.5"
+          fill={metal}
+          fillOpacity={isOutline ? 0.16 : 1}
+          stroke={metal}
+          strokeOpacity={isOutline ? 0.36 : 0.92}
+          strokeWidth="2"
+        />
+        <rect
+          x="32"
+          y="99"
+          width="64"
+          height="9"
+          rx="4.5"
+          fill={metal}
+          fillOpacity={isOutline ? 0.16 : 1}
+          stroke={metal}
+          strokeOpacity={isOutline ? 0.36 : 0.92}
+          strokeWidth="2"
+        />
+        {!isOutline && (
+          <>
+            <rect x="32" y="20" width="64" height="9" rx="4.5" fill={`url(#${capId})`} />
+            <rect x="32" y="99" width="64" height="9" rx="4.5" fill={`url(#${capId})`} />
+          </>
+        )}
+      </g>
     </svg>
   );
 }
