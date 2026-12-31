@@ -224,6 +224,7 @@ export default function OnboardingPage() {
           }));
           await supabase.from("track_progress").upsert(trackRows, {
             onConflict: "user_id,track",
+            ignoreDuplicates: true,
           });
         } catch (dbErr) {
           console.warn("Supabase upsert warning:", dbErr);
