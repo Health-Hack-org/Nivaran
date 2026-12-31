@@ -154,6 +154,8 @@ export interface TrackArtifactDef {
   imageSrc?: string;
 }
 
+export const CORE_ARTIFACT_SYMBOL: ComponentType<SymbolProps> = HourglassSymbol;
+
 export const TRACK_ARTIFACTS: Record<TrackCode, TrackArtifactDef> = {
   sm: {
     id: "sm",
